@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#000000">
-<title>iPhone Mic</title>
+<title>wifimic</title>
 <style>
   :root {
     --bg: #000; --fg: #f2f2f7; --dim: #8e8e93; --line: #1c1c1e; --card: #0d0d0f;
@@ -32,7 +32,8 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
     background: radial-gradient(circle at 50% 35%, #2c2c2e, #111 70%); color: var(--fg);
     box-shadow: 0 0 0 2px var(--off), 0 0 0 10px #000, 0 0 0 11px var(--line);
-    transition: transform .08s, box-shadow .15s, background .15s; touch-action: none; }
+    transition: transform .08s, box-shadow .15s, background .15s; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .talk:active { transform: scale(.97); }
   .talk b { font-size: 28px; letter-spacing: .08em; }
   .talk small { font-size: 13px; color: var(--dim); }
@@ -169,9 +170,18 @@ async function buildGraph() {
   S.node.connect(sink);
 }
 
+// Plain boolean/number constraints are "ideal" hints, never { exact }. Some Android handsets still
+// reject them (OverconstrainedError / NotReadableError); retry once with the browser defaults.
+const RETRYABLE = ["OverconstrainedError", "TypeError", "NotReadableError"];
 function requestMic() {
+  S.basicMic = false;
   return navigator.mediaDevices.getUserMedia({ audio: {
-    channelCount: 1, echoCancellation: opt.ec, noiseSuppression: opt.ns, autoGainControl: opt.agc } });
+    channelCount: 1, echoCancellation: opt.ec, noiseSuppression: opt.ns, autoGainControl: opt.agc } })
+    .catch((err) => {
+      if (!RETRYABLE.includes(err.name)) throw err;
+      S.basicMic = true;
+      return navigator.mediaDevices.getUserMedia({ audio: true });
+    });
 }
 
 async function openMic(pending) {
@@ -185,7 +195,8 @@ async function openMic(pending) {
   S.src.connect(S.gainNode);
   const st = track.getSettings ? track.getSettings() : {};
   const fmt = (v) => (v === undefined ? "?" : v ? "on" : "off");
-  S.applied = `NS ${fmt(st.noiseSuppression)} · AGC ${fmt(st.autoGainControl)} · EC ${fmt(st.echoCancellation)}`;
+  S.applied = `NS ${fmt(st.noiseSuppression)} · AGC ${fmt(st.autoGainControl)} · EC ${fmt(st.echoCancellation)}`
+    + (S.basicMic ? " (device defaults)" : "");
 }
 
 async function start() {
@@ -269,10 +280,15 @@ talk.addEventListener("pointerdown", (e) => {
   if (opt.mode === "ptt") { talk.setPointerCapture(e.pointerId); setLive(true); }
   else setLive(!S.live);
 });
-const release = () => { if (opt.mode === "ptt" && S.live) S.releaseTimer = setTimeout(() => setLive(false), PTT_TAIL_MS); };
-talk.addEventListener("pointerup", release);
-talk.addEventListener("pointercancel", release);
-talk.addEventListener("contextmenu", (e) => e.preventDefault());
+const release = () => {
+  if (opt.mode !== "ptt" || !S.live) return;
+  clearTimeout(S.releaseTimer);
+  S.releaseTimer = setTimeout(() => setLive(false), PTT_TAIL_MS);
+};
+// pointercancel/lostpointercapture cover Android dropping the touch (system gesture, app switch).
+for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) talk.addEventListener(ev, release);
+// Block long-press callouts, text selection and drag on Android/iOS.
+for (const ev of ["contextmenu", "selectstart", "dragstart"]) talk.addEventListener(ev, (e) => e.preventDefault());
 
 // ---------- wake lock ----------
 async function acquireWakeLock() {
