@@ -1,0 +1,12 @@
+# Local state: TLS cert/key and pairing token
+.state/
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
