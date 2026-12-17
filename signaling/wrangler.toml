@@ -1,0 +1,17 @@
+# Deploy:  cd signaling && npx wrangler deploy
+# Serves web/ (phone page) and /room/<id> (signaling) from one origin on the Workers free tier.
+name = "airmic"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "../web"
+binding = "ASSETS"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

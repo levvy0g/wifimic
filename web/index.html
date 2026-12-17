@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="referrer" content="no-referrer">
+<title>AirMic</title>
+<style>
+  :root { --bg: #000; --fg: #f2f2f7; --dim: #8e8e93; --line: #1c1c1e; --card: #0d0d0f;
+          --live: #ff375f; --ok: #30d158; --warn: #ffd60a; --off: #3a3a3c; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; min-height: 100dvh;
+    padding: max(12px, env(safe-area-inset-top)) 18px max(14px, env(safe-area-inset-bottom));
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  header { display: flex; justify-content: center; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .pill[data-s="ok"] i { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .pill[data-s="wait"] i { background: var(--warn); animation: blink 1s infinite; }
+  .pill[data-s="err"] i { background: var(--live); }
+  @keyframes blink { 50% { opacity: .25; } }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+  .talk { width: min(72vw, 300px); aspect-ratio: 1; border-radius: 50%; border: 0; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    background: radial-gradient(circle at 50% 35%, #2c2c2e, #111 70%); color: var(--fg);
+    box-shadow: 0 0 0 2px var(--off), 0 0 0 10px #000, 0 0 0 11px var(--line);
+    transition: transform .08s, box-shadow .15s, background .15s; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .talk:active { transform: scale(.97); }
+  .talk b { font-size: 28px; letter-spacing: .08em; }
+  .talk small { font-size: 13px; color: var(--dim); }
+  .talk.live { background: radial-gradient(circle at 50% 35%, #ff5c7a, #b3002d 75%);
+    box-shadow: 0 0 0 2px var(--live), 0 0 0 10px #000, 0 0 calc(12px + var(--lvl, 0) * 60px) 12px rgba(255,55,95,.55); }
+  .talk.live small { color: #ffe1e8; }
+  .meter { width: min(80vw, 340px); height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .meter div { height: 100%; width: 100%; transform-origin: left; transform: scaleX(0);
+    background: linear-gradient(90deg, var(--ok) 0 70%, var(--warn) 70% 90%, var(--live) 90%); }
+  .controls { display: grid; gap: 10px; width: 100%; max-width: 420px; margin: 0 auto; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
+  .seg button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 15px; padding: 9px; border-radius: 9px; }
+  .seg button[aria-pressed="true"] { background: #2c2c2e; color: var(--fg); }
+  .row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 12px; font-size: 15px; }
+  .row span { flex: 1; }
+  .row output { width: 52px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+  input[type=range] { flex: 2; accent-color: var(--live); }
+  .sw { appearance: none; -webkit-appearance: none; width: 46px; height: 28px; border-radius: 14px; margin: 0; background: var(--off); position: relative; transition: background .15s; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sw:checked { background: var(--ok); }
+  .sw:checked::after { transform: translateX(18px); }
+  footer { margin-top: 10px; text-align: center; font-size: 12px; color: #636366; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header><div class="pill" id="pill"><i></i><span id="status">Tap to start</span></div></header>
+<main>
+  <button class="talk" id="talk"><b id="talkLabel">START</b><small id="talkHint">tap to enable microphone</small></button>
+  <div class="meter"><div id="meter"></div></div>
+</main>
+<section class="controls">
+  <div class="seg" id="modes"><button data-mode="toggle">Toggle</button><button data-mode="ptt">Push-to-talk</button></div>
+  <label class="row"><span>Gain</span><input type="range" id="gain" min="0.5" max="2.5" step="0.05"><output id="gainVal"></output></label>
+  <label class="row"><span>Noise suppression</span><input type="checkbox" class="sw" id="ns"></label>
+  <label class="row"><span>Auto gain control</span><input type="checkbox" class="sw" id="agc"></label>
+  <label class="row"><span>Echo cancellation</span><input type="checkbox" class="sw" id="ec"></label>
+</section>
+<footer id="info"></footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const store = { get: (k, d) => { try { const v = localStorage.getItem("airmic." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+                set: (k, v) => { try { localStorage.setItem("airmic." + k, JSON.stringify(v)); } catch {} } };
+
+// Pairing from the QR code's URL fragment (never sent to any server): #r=<room>&k=<secret>[&s=<signaling origin>]
+const frag = new URLSearchParams(location.hash.slice(1));
+const ROOM = frag.get("r") || "", SECRET = frag.get("k") || "";
+const SIGNAL = (frag.get("s") || location.origin).replace(/^http/, "ws").replace(/\/$/, "");
+const PTT_TAIL_MS = 150;
+
+const opt = { mode: store.get("mode", "toggle"), gain: store.get("gain", 1), ns: store.get("ns", true),
+              agc: store.get("agc", true), ec: store.get("ec", false) };
+const S = { stream: null, track: null, ctx: null, analyser: null, ws: null, pc: null, dc: null, sender: null,
+            key: null, live: false, started: false, macUp: false, wsRetry: 0, pcRetry: 0, releaseTimer: 0,
+            restartTimer: 0, level: 0, wl: null, stats: null, applied: "", basicMic: false, note: null };
+
+// ---------- end-to-end encryption of signaling (AES-256-GCM, AAD = room) ----------
+const b64u = { enc: (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+               dec: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)) };
+async function deriveKey() {
+  const raw = b64u.dec(SECRET), label = new TextEncoder().encode("airmic/v1");
+  const material = new Uint8Array(label.length + raw.length); material.set(label); material.set(raw, label.length);
+  const digest = await crypto.subtle.digest("SHA-256", material);
+  return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+const AAD = new TextEncoder().encode(ROOM);
+async function seal(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: AAD }, S.key, new TextEncoder().encode(JSON.stringify(obj)));
+  return JSON.stringify({ t: "msg", iv: b64u.enc(iv), ct: b64u.enc(ct) });
+}
+async function unseal(env) {
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64u.dec(env.iv), additionalData: AAD }, S.key, b64u.dec(env.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+// ---------- microphone (soft constraints, fallback for picky Android handsets) ----------
+const RETRYABLE = ["OverconstrainedError", "TypeError", "NotReadableError"];
+function requestMic() {
+  S.basicMic = false;
+  return navigator.mediaDevices.getUserMedia({ audio: {
+    channelCount: 1, echoCancellation: opt.ec, noiseSuppression: opt.ns, autoGainControl: opt.agc } })
+    .catch((err) => { if (!RETRYABLE.includes(err.name)) throw err; S.basicMic = true; return navigator.mediaDevices.getUserMedia({ audio: true }); });
+}
+
+async function useStream(stream) {
+  if (S.stream && S.stream !== stream) S.stream.getTracks().forEach((t) => t.stop());
+  S.stream = stream; S.track = stream.getAudioTracks()[0];
+  S.track.enabled = S.live;
+  S.track.onended = () => { S.stream = null; note("err", "Mic stopped — tap to resume"); };
+  if (S.sender) await S.sender.replaceTrack(S.track);  // no renegotiation needed
+  if (S.ctx) { // meter reads a clone, so it keeps moving while the sent track is muted
+    if (S.src) S.src.disconnect();
+    if (S.meterTrack) S.meterTrack.stop();
+    S.meterTrack = S.track.clone(); S.meterTrack.enabled = true;
+    S.src = S.ctx.createMediaStreamSource(new MediaStream([S.meterTrack])); S.src.connect(S.analyser);
+  }
+  const st = S.track.getSettings ? S.track.getSettings() : {};
+  const f = (v) => (v === undefined ? "?" : v ? "on" : "off");
+  S.applied = `NS ${f(st.noiseSuppression)} · AGC ${f(st.autoGainControl)} · EC ${f(st.echoCancellation)}` + (S.basicMic ? " (device defaults)" : "");
+}
+
+async function start() {
+  if (!window.isSecureContext || !navigator.mediaDevices || !window.RTCPeerConnection) { note("err", "Needs HTTPS and WebRTC"); return; }
+  if (!ROOM || !SECRET) { note("err", "No pairing code — scan the QR in the AirMic menu"); return; }
+  S.started = true;
+  note("wait", "Starting…");
+  const AC = window.AudioContext || window.webkitAudioContext;
+  S.ctx = new AC();  // created + resumed inside the tap (iOS)
+  const resumed = S.ctx.resume();
+  const mic = requestMic();
+  acquireWakeLock();
+  S.analyser = S.ctx.createAnalyser(); S.analyser.fftSize = 512;
+  try {
+    S.key = await deriveKey();
+    await useStream(await mic); await resumed;
+  } catch (err) {
+    S.started = false;
+    note("err", err.name === "NotAllowedError" ? "Mic permission denied" : "Mic error: " + err.message);
+    return;
+  }
+  connectSignal();
+  render(); requestAnimationFrame(drawMeter);
+}
+
+// ---------- signaling ----------
+function connectSignal() {
+  if (S.ws && S.ws.readyState <= 1) return;
+  const ws = new WebSocket(`${SIGNAL}/room/${encodeURIComponent(ROOM)}?role=phone`);
+  S.ws = ws;
+  ws.onmessage = async (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "peer") {
+      S.macUp = m.up;
+      if (m.up && !connected()) offer();
+      render();
+    } else if (m.t === "msg") {
+      let sig; try { sig = await unseal(m); } catch { return; }  // wrong key: ignore
+      if (sig.type === "answer" && S.pc && S.pc.signalingState === "have-local-offer") {
+        await S.pc.setRemoteDescription({ type: "answer", sdp: sig.sdp });
+      }
+    }
+  };
+  ws.onopen = () => { S.wsRetry = 0; render(); };
+  ws.onclose = (e) => {
+    if (S.ws !== ws) return;
+    S.macUp = false; render();
+    if (e.code === 4000) { note("err", "Opened on another device — tap to take over"); return; }
+    setTimeout(connectSignal, Math.min(5000, 300 * 2 ** S.wsRetry++));
+  };
+}
+
+const connected = () => S.pc && S.pc.connectionState === "connected";
+
+// ---------- WebRTC: phone offers, Mac answers; LAN host candidates only ----------
+async function offer() {
+  clearTimeout(S.restartTimer);
+  if (S.pc) S.pc.close();
+  const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
+  S.pc = pc;
+  S.sender = pc.addTransceiver(S.track, { direction: "sendonly", streams: [S.stream] }).sender;
+  S.dc = pc.createDataChannel("ctl");
+  S.dc.onopen = () => sendCtl({ live: S.live, gain: opt.gain, device: deviceName() });
+  S.dc.onmessage = (e) => { try { const m = JSON.parse(e.data); if (m.t === "stats") { S.stats = m; render(); } } catch {} };
+  pc.onconnectionstatechange = () => {
+    render();
+    if (S.pc !== pc) return;
+    if (pc.connectionState === "connected") { S.pcRetry = 0; tuneSender(); }
+    if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+      S.restartTimer = setTimeout(() => { if (S.pc === pc && !connected() && S.macUp) offer(); },
+                                  pc.connectionState === "failed" ? 300 : 2500);
+    }
+  };
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((done) => {  // non-trickle: LAN host candidates are ready within milliseconds
+    if (pc.iceGatheringState === "complete") return done();
+    pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && done());
+    setTimeout(done, 1500);
+  });
+  if (S.pc !== pc || !S.ws || S.ws.readyState !== 1) return;
+  S.ws.send(await seal({ type: "offer", sdp: pc.localDescription.sdp }));
+  S.restartTimer = setTimeout(() => { if (S.pc === pc && !connected() && S.macUp) offer(); }, Math.min(8000, 4000 + 1000 * S.pcRetry++));
+}
+
+async function tuneSender() {
+  try {
+    const p = S.sender.getParameters();
+    if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+    Object.assign(p.encodings[0], { maxBitrate: 96000, priority: "high", networkPriority: "high" });
+    await S.sender.setParameters(p);
+  } catch {}
+}
+
+function sendCtl(obj) { if (S.dc && S.dc.readyState === "open") S.dc.send(JSON.stringify(obj)); }
+function deviceName() {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return "iPhone";
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
+  const m = ua.match(/Android[^;)]*;\s*([^;)]+?)(?:\sBuild|\))/);
+  return m ? m[1].trim().slice(0, 40) : /Android/.test(ua) ? "Android" : "Browser";
+}
+
+// ---------- live / mute ----------
+function setLive(on) {
+  clearTimeout(S.releaseTimer);
+  if (S.live === on) return;
+  S.live = on;
+  if (S.track) S.track.enabled = on;   // disabled track sends Opus silence: the Mac stream stays continuous
+  sendCtl({ live: on });
+  render();
+}
+
+function resumeIfNeeded() {
+  if (S.ctx && S.ctx.state !== "running") S.ctx.resume().catch(() => {});
+  if (S.started && !S.stream) requestMic().then(useStream).then(render).catch(() => {});
+  if (!S.ws || S.ws.readyState > 1) { S.wsRetry = 0; connectSignal(); }
+  else if (S.macUp && !connected()) offer();
+  acquireWakeLock();
+}
+
+// iOS grants user activation on touch *end*: start on click; afterwards react on pointerdown (no added latency).
+const talk = $("talk");
+talk.addEventListener("click", () => { if (!S.started) start(); else resumeIfNeeded(); });
+talk.addEventListener("pointerdown", (e) => {
+  if (!S.started) return;
+  e.preventDefault();
+  if (opt.mode === "ptt") { talk.setPointerCapture(e.pointerId); setLive(true); } else setLive(!S.live);
+});
+const release = () => {
+  if (opt.mode !== "ptt" || !S.live) return;
+  clearTimeout(S.releaseTimer);
+  S.releaseTimer = setTimeout(() => setLive(false), PTT_TAIL_MS);
+};
+for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) talk.addEventListener(ev, release);
+for (const ev of ["contextmenu", "selectstart", "dragstart"]) talk.addEventListener(ev, (e) => e.preventDefault());
+
+// ---------- wake lock + background recovery ----------
+async function acquireWakeLock() {
+  if (!("wakeLock" in navigator) || S.wl || document.visibilityState !== "visible" || !S.started) return;
+  try { S.wl = await navigator.wakeLock.request("screen"); S.wl.addEventListener("release", () => { S.wl = null; render(); }); }
+  catch { S.wl = null; }
+  render();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !S.started) return;
+  acquireWakeLock();
+  if (S.ctx && S.ctx.state !== "running") S.ctx.resume().catch(() => {});
+  if (!S.ws || S.ws.readyState > 1) { S.wsRetry = 0; connectSignal(); }
+  else if (S.macUp && !connected()) offer();
+});
+
+// ---------- controls ----------
+document.querySelectorAll("#modes button").forEach((b) => b.addEventListener("click", () => {
+  opt.mode = b.dataset.mode; store.set("mode", opt.mode); setLive(false); render();
+}));
+$("gain").value = opt.gain;
+$("gain").addEventListener("input", (e) => { opt.gain = +e.target.value; store.set("gain", opt.gain); sendCtl({ gain: opt.gain }); render(); });
+for (const k of ["ns", "agc", "ec"]) {
+  const el = $(k); el.checked = opt[k];
+  el.addEventListener("change", async () => {
+    opt[k] = el.checked; store.set(k, opt[k]);
+    if (S.started) { try { await useStream(await requestMic()); } catch (err) { note("err", "Mic error: " + err.message); } render(); }
+  });
+}
+
+// ---------- rendering ----------
+function note(kind, text) { S.note = { kind, text }; render(); }
+function render() {
+  let kind = "idle", text = "Tap to start";
+  if (S.started) {
+    if (connected() && S.stream) { kind = "ok"; text = "Connected to Mac" + (S.stats ? ` · buf ${Math.round(S.stats.bufferMs)} ms` : ""); S.note = null; }
+    else if (S.note) ({ kind, text } = S.note);
+    else if (!S.ws || S.ws.readyState !== 1) { kind = "wait"; text = "Reaching signaling…"; }
+    else if (!S.macUp) { kind = "wait"; text = "Waiting for the Mac app…"; }
+    else { kind = "wait"; text = "Connecting over Wi-Fi…"; }
+  } else if (S.note) ({ kind, text } = S.note);
+  $("pill").dataset.s = kind; $("status").textContent = text;
+  document.querySelectorAll("#modes button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === opt.mode));
+  $("gainVal").textContent = opt.gain.toFixed(2) + "×";
+  talk.classList.toggle("live", S.live);
+  const [label, hint] = !S.started ? ["START", "tap to enable microphone"]
+    : S.live ? ["LIVE", opt.mode === "ptt" ? "release to mute" : "tap to mute"]
+    : ["MUTED", opt.mode === "ptt" ? "hold to talk" : "tap to go live"];
+  $("talkLabel").textContent = label; $("talkHint").textContent = hint;
+  const bits = [];
+  if (S.applied) bits.push(S.applied);
+  if (S.started) bits.push(S.wl ? "screen awake" : "wake lock off");
+  if (S.stats && (S.stats.underruns || S.stats.drops)) bits.push(`xrun ${S.stats.underruns} · drop ${S.stats.drops}`);
+  $("info").textContent = bits.join("  ·  ");
+}
+
+const tbuf = new Float32Array(512);
+function drawMeter() {
+  let peak = 0;
+  if (S.analyser) { S.analyser.getFloatTimeDomainData(tbuf); for (const v of tbuf) peak = Math.max(peak, Math.abs(v)); }
+  S.level = Math.max(peak * opt.gain * (S.live ? 1 : 0.35), S.level * 0.85);
+  const db = S.level > 1e-5 ? 20 * Math.log10(S.level) : -100;
+  const v = Math.max(0, Math.min(1, (db + 60) / 60));
+  $("meter").style.transform = `scaleX(${v})`;
+  talk.style.setProperty("--lvl", S.live ? v.toFixed(3) : 0);
+  requestAnimationFrame(drawMeter);
+}
+
+if (!ROOM || !SECRET) note("err", "Scan the QR code in the AirMic menu");
+render();
+</script>
+</body>
+</html>

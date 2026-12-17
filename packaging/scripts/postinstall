@@ -1,0 +1,12 @@
+#!/bin/sh
+# Load the AirMic HAL driver: coreaudiod only scans /Library/Audio/Plug-Ins/HAL at startup.
+# Audio cuts out for about a second while it restarts.
+launchctl kickstart -k system/com.apple.audio.coreaudiod 2>/dev/null || killall coreaudiod 2>/dev/null
+
+# Start the menu bar app for the logged-in user (not as root).
+USER_NAME=$(stat -f %Su /dev/console)
+if [ -n "$USER_NAME" ] && [ "$USER_NAME" != "root" ] && [ -d /Applications/AirMic.app ]; then
+  sleep 2
+  launchctl asuser "$(id -u "$USER_NAME")" sudo -u "$USER_NAME" open -g /Applications/AirMic.app
+fi
+exit 0

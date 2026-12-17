@@ -1,0 +1,4 @@
+#!/bin/sh
+# Quit a running AirMic (an upgrade replaces the bundle under it).
+pkill -x AirMic 2>/dev/null
+exit 0

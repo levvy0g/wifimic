@@ -4,6 +4,8 @@
 
 Turn an iPhone or Android phone into a low-latency wireless microphone for your Mac over local Wi-Fi. No phone app, no cables, no local speech models.
 
+> **v2 (AirMic), this branch:** a macOS installer with a menu bar app and its own audio device. No terminal, no Homebrew, no certificate warning on the phone. Build and deploy steps: [docs/DEPLOY.md](docs/DEPLOY.md). The instructions below are for v1.
+
 ## Install & run
 
 ```bash
