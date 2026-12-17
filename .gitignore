@@ -18,5 +18,6 @@ mac-app/receiver/build/
 mac-app/receiver/third_party/
 packaging/build/
 *.pkg
-signaling/.wrangler/
+.wrangler/
 node_modules/
+signaling/pages/dist/

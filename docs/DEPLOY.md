@@ -5,7 +5,7 @@ AirMic is the v2 of wifimic: a macOS installer with no terminal step for the end
 ## How it fits together
 
 ```
-phone browser ──HTTPS──> Cloudflare Worker  (web/ page + signaling relay, sees only ciphertext)
+phone browser ──HTTPS──> Cloudflare Pages + Durable Object  (web/ page + signaling relay, sees only ciphertext)
       │                        ^
       │                        │ WSS
       └──── WebRTC Opus ───> airmic-receiver (Go, inside AirMic.app)
@@ -20,7 +20,7 @@ phone browser ──HTTPS──> Cloudflare Worker  (web/ page + signaling relay
 | `mac-app/receiver/` | Go sidecar: pion/webrtc, libopus (static, built from source), lock-free jitter buffer in C, AUHAL output. |
 | `mac-app/AirMic/` | SwiftUI menu bar app: QR code, status, level meter, input auto-switch, login item. |
 | `web/index.html` | Phone client. Static, single file. |
-| `signaling/` | Cloudflare Worker + Durable Object (`src/worker.js`) and a Go dev server with the same protocol (`devserver/`). |
+| `signaling/` | Cloudflare Worker with the Durable Object (`src/worker.js`), Pages front (`pages/`), `deploy.sh`, and a Go dev server with the same protocol (`devserver/`). |
 | `packaging/` | `build-pkg.sh`, install scripts, `uninstall.sh`. |
 
 ## Requirements to build
@@ -34,22 +34,29 @@ The first build downloads libopus 1.5.2 from downloads.xiph.org, checks its SHA-
 
 ## 1. Deploy the web page and signaling (Cloudflare, free plan)
 
-One Worker serves both the phone page (`web/`, through the assets binding) and the signaling rooms (`/room/<id>`, one Durable Object per room). SQLite-backed Durable Objects are available on the Workers Free plan.
+Two pieces, both on the free plan:
+
+- Worker `airmic` (`signaling/wrangler.toml`): hosts the Room Durable Object, one per pairing room. It has no public address of its own (`workers_dev = false`), because a `*.workers.dev` address contains your Cloudflare account name, and every phone that scans the QR code would see it.
+- Pages project (`signaling/pages/`): serves `web/index.html` and forwards `/room/<id>` to the Durable Object. Its address is `https://<project>.pages.dev`, with no account name in it.
+
+Set the project name in `signaling/pages/wrangler.toml` (`name = "..."`, lowercase letters, digits and dashes), then:
 
 ```bash
-cd signaling
 npx wrangler login
-npx wrangler deploy
 ```
 
-Wrangler prints the address, for example `https://airmic.<your-subdomain>.workers.dev`. Open it in a phone browser: you should see the AirMic page asking you to scan the QR code in the AirMic menu.
+```bash
+signaling/deploy.sh
+```
 
-To use your own domain, add a route or custom domain to the Worker in the Cloudflare dashboard and use that address below instead.
+It deploys the Worker, creates the Pages project on first run, deploys it, and prints the address. If the name is already taken by someone else, Cloudflare adds a suffix (for example `airmic-app-3xk.pages.dev`); use the address it prints. Open it in a phone browser: you should see the AirMic page asking you to scan the QR code in the AirMic menu.
+
+To use your own domain instead, add it under the Pages project's Custom domains in the Cloudflare dashboard and use that address below.
 
 ## 2. Build the installer
 
 ```bash
-AIRMIC_SERVER=https://airmic.<your-subdomain>.workers.dev packaging/build-pkg.sh
+AIRMIC_SERVER=https://<project>.pages.dev packaging/build-pkg.sh
 ```
 
 Output: `packaging/build/AirMic-Installer.pkg`. It installs:
@@ -82,7 +89,7 @@ The macOS firewall, if turned on, asks once whether `airmic-receiver` may accept
 Create a "Developer ID Application" and a "Developer ID Installer" certificate in your Apple Developer account and install both into your login keychain. Then:
 
 ```bash
-AIRMIC_SERVER=https://airmic.<your-subdomain>.workers.dev \
+AIRMIC_SERVER=https://<project>.pages.dev \
 AIRMIC_SIGN_ID="Developer ID Application: Your Name (TEAMID)" \
 AIRMIC_INSTALLER_ID="Developer ID Installer: Your Name (TEAMID)" \
 packaging/build-pkg.sh
@@ -141,7 +148,7 @@ QR round trip, pairing persistence, bundled receiver, and switching the default 
 ## Security model
 
 - The pairing link is `https://<server>/#r=<room>&k=<secret>`. The secret is in the URL fragment, which browsers never send to the server.
-- Offers and answers are encrypted with AES-256-GCM using a key derived from that secret, with the room id as associated data. The Worker relays ciphertext it cannot read or forge; the receiver drops anything that fails to decrypt.
+- Offers and answers are encrypted with AES-256-GCM using a key derived from that secret, with the room id as associated data. Cloudflare relays ciphertext it cannot read or forge; the receiver drops anything that fails to decrypt.
 - Audio goes directly between phone and Mac over WebRTC (DTLS-SRTP). It does not pass through Cloudflare.
 - Anyone holding the QR code or link can stream into the Mac's AirMic input. **Settings > New pairing code** revokes every link handed out before.
 - One phone at a time per room: a second phone opening the same link takes over, and the first one shows "Opened on another device".

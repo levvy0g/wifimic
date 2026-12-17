@@ -2,6 +2,10 @@
 # Serves web/ (phone page) and /room/<id> (signaling) from one origin on the Workers free tier.
 name = "airmic"
 main = "src/worker.js"
+# No public *.workers.dev address: that address contains the account name.
+# The public front is the Pages project in pages/ (or add a custom domain to this Worker).
+workers_dev = false
+preview_urls = false
 compatibility_date = "2026-12-01"
 
 [assets]

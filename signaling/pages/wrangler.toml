@@ -1,0 +1,9 @@
+# Pages project: web/index.html + _worker.js, assembled into dist/ by ../deploy.sh.
+name = "airmic-app"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+script_name = "airmic"
