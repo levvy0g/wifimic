@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         model.start()
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel)
         statusItem.button?.setAccessibilityLabel("AirMic")
@@ -67,25 +67,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Solid white microphone, readable on any menu bar; a red dot while the phone mic is live.
+/// Menu bar logo: the 10-bar waveform from the app icon, drawn as vector shapes on whole points so it
+/// stays sharp on 1x and 2x displays. Idle it is a template image (macOS tints it for light and dark
+/// menu bars); live it lights up in the icon's coral red.
 enum MenuIcon {
+    /// Bar heights in points, from the icon's bars (78...292 px) scaled to 16 pt and rounded to even
+    /// numbers so every bar centres exactly on the 18 pt height.
+    static let heights: [CGFloat] = [4, 8, 12, 16, 10, 14, 8, 12, 6, 4]
+    static let coral = NSColor(srgbRed: 1.0, green: 0x3B / 255.0, blue: 0x5C / 255.0, alpha: 1)
+
     static func image(live: Bool) -> NSImage {
-        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-            .applying(.init(paletteColors: [.white]))
-        let mic = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "AirMic")!
-            .withSymbolConfiguration(config)!
-        let size = NSSize(width: 18, height: 18)
-        let img = NSImage(size: size, flipped: false) { rect in
-            let m = mic.size
-            mic.draw(in: NSRect(x: (rect.width - m.width) / 2, y: (rect.height - m.height) / 2,
-                                width: m.width, height: m.height))
-            if live {
-                NSColor.systemRed.setFill()
-                NSBezierPath(ovalIn: NSRect(x: rect.width - 7, y: rect.height - 7, width: 7, height: 7)).fill()
+        let pitch: CGFloat = 2, bar: CGFloat = 1, H: CGFloat = 18
+        let size = NSSize(width: pitch * CGFloat(heights.count - 1) + bar, height: H)
+        let img = NSImage(size: size, flipped: false) { _ in
+            (live ? coral : NSColor.black).setFill()
+            for (i, h) in heights.enumerated() {
+                let r = NSRect(x: CGFloat(i) * pitch, y: (H - h) / 2, width: bar, height: h)
+                NSBezierPath(roundedRect: r, xRadius: bar / 2, yRadius: bar / 2).fill()
             }
             return true
         }
-        img.isTemplate = false  // keep it white instead of following the menu bar's tint
+        img.isTemplate = !live
+        img.accessibilityDescription = live ? "AirMic, live" : "AirMic"
         return img
     }
 }
@@ -103,6 +106,42 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(autoSwitch, forKey: "autoSwitch"); apply(receiver.status.connected) }
     }
     @Published var server = UserDefaults.standard.string(forKey: "server") ?? AppModel.defaultServer
+
+    /// RNNoise on the Mac. The phone can flip it too; the receiver reports the current state back.
+    @Published var aiClean = UserDefaults.standard.bool(forKey: "aiClean") {
+        didSet {
+            guard aiClean != oldValue else { return }
+            UserDefaults.standard.set(aiClean, forKey: "aiClean")
+            receiver.cleanAtLaunch = aiClean
+            if receiver.status.clean != aiClean { receiver.send(["cmd": "clean", "on": aiClean]) }
+        }
+    }
+
+    /// Phone Dictate / Send buttons. Off by default: it needs Accessibility permission, and producers
+    /// who only want the microphone never see a prompt.
+    @Published var remoteControls = UserDefaults.standard.bool(forKey: "remoteControls") {
+        didSet {
+            UserDefaults.standard.set(remoteControls, forKey: "remoteControls")
+            if remoteControls && !RemoteControl.trusted { RemoteControl.requestPermission() }
+            refreshControls()
+        }
+    }
+    @Published private(set) var accessibilityOK = RemoteControl.trusted
+    @Published var dictateShortcut = DictateShortcut.load() { didSet { dictateShortcut.save() } }
+    private var trustTimer: Timer?
+
+    /// The phone only gets its buttons when they will actually work: toggle on and permission granted.
+    private func refreshControls() {
+        accessibilityOK = RemoteControl.trusted
+        receiver.send(["cmd": "controls", "on": remoteControls && accessibilityOK])
+        trustTimer?.invalidate()
+        if remoteControls && !accessibilityOK {   // permission is granted in System Settings: notice it
+            trustTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                guard let self, RemoteControl.trusted else { return }
+                self.refreshControls()
+            }
+        }
+    }
     var driverInstalled: Bool { CoreAudioInput.device(uid: CoreAudioInput.airMicUID) != nil }
 
     /// Login item via SMAppService. Turned on once, on first launch from /Applications; after that it is the user's call.
@@ -126,6 +165,18 @@ final class AppModel: ObservableObject {
         receiver.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         receiver.$status.map(\.connected).removeDuplicates()
             .sink { [weak self] up in self?.apply(up) }.store(in: &bag)
+        // AI Clean switched on the phone: follow it (and remember it) here.
+        receiver.$status.map(\.clean).removeDuplicates().dropFirst()
+            .sink { [weak self] on in
+                guard let self, self.receiver.status.signaling, on != self.aiClean else { return }
+                self.aiClean = on
+            }.store(in: &bag)
+        receiver.cleanAtLaunch = aiClean
+        receiver.onLaunch = { [weak self] in self?.refreshControls() }
+        receiver.onAction = { [weak self] a in
+            guard let self, self.remoteControls else { return }
+            RemoteControl.perform(a, dictate: self.dictateShortcut)
+        }
         receiver.start(server: server)
         enableLoginItemOnce()
     }

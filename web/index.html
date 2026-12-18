@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#000000">
 <meta name="referrer" content="no-referrer">
+<meta name="description" content="Use your phone as a wireless microphone for your Mac.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AirMic">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <title>AirMic</title>
 <style>
   :root { --bg: #000; --fg: #f2f2f7; --dim: #8e8e93; --line: #1c1c1e; --card: #0d0d0f;
@@ -52,6 +60,15 @@
   .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .15s; }
   .sw:checked { background: var(--ok); }
   .sw:checked::after { transform: translateX(18px); }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(84vw, 360px); }
+  .actions[hidden] { display: none; }
+  .actions button { border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; font-size: 16px;
+    font-weight: 600; padding: 14px 10px; border-radius: 14px; touch-action: manipulation; }
+  .actions button:active { background: #2c2c2e; transform: scale(.98); }
+  .actions .send { background: #1f3b2a; border-color: #2b5a3c; }
+  .row small { display: block; font-size: 12px; color: var(--dim); }
+  .row input:disabled { opacity: .45; }
+  .forget { background: none; border: 0; color: #636366; font: inherit; font-size: 12px; text-decoration: underline; padding: 4px; }
   footer { margin-top: 10px; text-align: center; font-size: 12px; color: #636366; min-height: 1.4em; font-variant-numeric: tabular-nums; }
 </style>
 </head>
@@ -60,15 +77,20 @@
 <main>
   <button class="talk" id="talk"><b id="talkLabel">START</b><small id="talkHint">tap to enable microphone</small></button>
   <div class="meter"><div id="meter"></div></div>
+  <div class="actions" id="actions" hidden>
+    <button id="dictate">Dictate</button>
+    <button id="send" class="send">Send &#x23CE;</button>
+  </div>
 </main>
 <section class="controls">
   <div class="seg" id="modes"><button data-mode="toggle">Toggle</button><button data-mode="ptt">Push-to-talk</button></div>
   <label class="row"><span>Gain</span><input type="range" id="gain" min="0.5" max="2.5" step="0.05"><output id="gainVal"></output></label>
-  <label class="row"><span>Noise suppression</span><input type="checkbox" class="sw" id="ns"></label>
+  <label class="row"><span>AI Clean<small>RNNoise on the Mac removes fans, hiss and keyboard noise</small></span><input type="checkbox" class="sw" id="clean" disabled></label>
+  <label class="row"><span>Phone noise suppression</span><input type="checkbox" class="sw" id="ns"></label>
   <label class="row"><span>Auto gain control</span><input type="checkbox" class="sw" id="agc"></label>
   <label class="row"><span>Echo cancellation</span><input type="checkbox" class="sw" id="ec"></label>
 </section>
-<footer id="info"></footer>
+<footer><div id="info"></div><button class="forget" id="forget" hidden>Forget this Mac</button></footer>
 
 <script>
 "use strict";
@@ -77,14 +99,22 @@ const store = { get: (k, d) => { try { const v = localStorage.getItem("airmic." 
                 set: (k, v) => { try { localStorage.setItem("airmic." + k, JSON.stringify(v)); } catch {} } };
 
 // Pairing from the QR code's URL fragment (never sent to any server): #r=<room>&k=<secret>[&s=<signaling origin>]
+// It is saved on the phone after the first scan, so opening the page again (or its Home Screen icon)
+// reconnects to the same Mac. The fragment stays in the address bar on purpose: iOS keeps a separate
+// storage for Home Screen apps, and the saved icon's address is what carries the pairing there.
 const frag = new URLSearchParams(location.hash.slice(1));
-const ROOM = frag.get("r") || "", SECRET = frag.get("k") || "";
-const SIGNAL = (frag.get("s") || location.origin).replace(/^http/, "ws").replace(/\/$/, "");
+const VALID = (r, k) => /^[a-z0-9]{6,32}$/.test(r || "") && /^[A-Za-z0-9_-]{22,64}$/.test(k || "");
+let pairing = VALID(frag.get("r"), frag.get("k")) ? { r: frag.get("r"), k: frag.get("k"), s: frag.get("s") || "" } : store.get("pairing", null);
+if (pairing && !VALID(pairing.r, pairing.k)) pairing = null;
+if (pairing) store.set("pairing", pairing);
+const SAVED = !frag.get("r") && !!pairing;   // reconnecting without a fresh scan
+const ROOM = pairing ? pairing.r : "", SECRET = pairing ? pairing.k : "";
+const SIGNAL = (pairing && pairing.s || location.origin).replace(/^http/, "ws").replace(/\/$/, "");
 const PTT_TAIL_MS = 150;
 
 const opt = { mode: store.get("mode", "toggle"), gain: store.get("gain", 1), ns: store.get("ns", true),
               agc: store.get("agc", true), ec: store.get("ec", false) };
-const S = { stream: null, track: null, ctx: null, analyser: null, ws: null, pc: null, dc: null, sender: null,
+const S = { stream: null, track: null, ctx: null, analyser: null, ws: null, pc: null, dc: null, cc: null, sender: null,
             key: null, live: false, started: false, macUp: false, wsRetry: 0, pcRetry: 0, releaseTimer: 0,
             restartTimer: 0, level: 0, wl: null, stats: null, applied: "", basicMic: false, note: null };
 
@@ -121,7 +151,7 @@ async function useStream(stream) {
   if (S.stream && S.stream !== stream) S.stream.getTracks().forEach((t) => t.stop());
   S.stream = stream; S.track = stream.getAudioTracks()[0];
   S.track.enabled = S.live;
-  S.track.onended = () => { S.stream = null; note("err", "Mic stopped — tap to resume"); };
+  S.track.onended = () => { if (S.stream !== stream) return; S.stream = null; note("err", "Mic stopped. Tap to resume"); };
   if (S.sender) await S.sender.replaceTrack(S.track);  // no renegotiation needed
   if (S.ctx) { // meter reads a clone, so it keeps moving while the sent track is muted
     if (S.src) S.src.disconnect();
@@ -134,14 +164,15 @@ async function useStream(stream) {
   S.applied = `NS ${f(st.noiseSuppression)} · AGC ${f(st.autoGainControl)} · EC ${f(st.echoCancellation)}` + (S.basicMic ? " (device defaults)" : "");
 }
 
-async function start() {
+async function start(auto = false) {
+  if (S.started) return;
   if (!window.isSecureContext || !navigator.mediaDevices || !window.RTCPeerConnection) { note("err", "Needs HTTPS and WebRTC"); return; }
-  if (!ROOM || !SECRET) { note("err", "No pairing code — scan the QR in the AirMic menu"); return; }
+  if (!ROOM || !SECRET) { note("err", "Not paired yet. Scan the QR code in the AirMic menu on your Mac"); return; }
   S.started = true;
   note("wait", "Starting…");
   const AC = window.AudioContext || window.webkitAudioContext;
   S.ctx = new AC();  // created + resumed inside the tap (iOS)
-  const resumed = S.ctx.resume();
+  const resumed = auto ? Promise.resolve() : S.ctx.resume();  // without a tap it resumes on the first touch
   const mic = requestMic();
   acquireWakeLock();
   S.analyser = S.ctx.createAnalyser(); S.analyser.fftSize = 512;
@@ -150,6 +181,8 @@ async function start() {
     await useStream(await mic); await resumed;
   } catch (err) {
     S.started = false;
+    if (S.ctx) { S.ctx.close().catch(() => {}); S.ctx = null; }
+    if (auto) { note("idle", "Tap START to use the microphone"); return; }  // browser wants a tap first
     note("err", err.name === "NotAllowedError" ? "Mic permission denied" : "Mic error: " + err.message);
     return;
   }
@@ -179,7 +212,7 @@ function connectSignal() {
   ws.onclose = (e) => {
     if (S.ws !== ws) return;
     S.macUp = false; render();
-    if (e.code === 4000) { note("err", "Opened on another device — tap to take over"); return; }
+    if (e.code === 4000) { note("err", "Opened on another device. Tap to take over"); return; }
     setTimeout(connectSignal, Math.min(5000, 300 * 2 ** S.wsRetry++));
   };
 }
@@ -192,8 +225,12 @@ async function offer() {
   if (S.pc) S.pc.close();
   const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
   S.pc = pc;
-  S.sender = pc.addTransceiver(S.track, { direction: "sendonly", streams: [S.stream] }).sender;
+  // Without a live mic track (it ended, or was never granted) still negotiate an audio slot:
+  // useStream() drops the track in later with replaceTrack, no renegotiation.
+  const track = S.track && S.track.readyState === "live" ? S.track : "audio";
+  S.sender = pc.addTransceiver(track, { direction: "sendonly", streams: S.stream ? [S.stream] : [] }).sender;
   S.dc = pc.createDataChannel("ctl");
+  S.cc = pc.createDataChannel("controls");  // remote Dictate / Send
   S.dc.onopen = () => sendCtl({ live: S.live, gain: opt.gain, device: deviceName() });
   S.dc.onmessage = (e) => { try { const m = JSON.parse(e.data); if (m.t === "stats") { S.stats = m; render(); } } catch {} };
   pc.onconnectionstatechange = () => {
@@ -226,6 +263,11 @@ async function tuneSender() {
 }
 
 function sendCtl(obj) { if (S.dc && S.dc.readyState === "open") S.dc.send(JSON.stringify(obj)); }
+function sendAction(a) {
+  if (!S.cc || S.cc.readyState !== "open") return;
+  S.cc.send(JSON.stringify({ a }));
+  if (navigator.vibrate) navigator.vibrate(12);
+}
 function deviceName() {
   const ua = navigator.userAgent;
   if (/iPhone/.test(ua)) return "iPhone";
@@ -254,6 +296,8 @@ function resumeIfNeeded() {
 
 // iOS grants user activation on touch *end*: start on click; afterwards react on pointerdown (no added latency).
 const talk = $("talk");
+// Started without a tap (saved pairing): the audio meter waits for the first touch anywhere.
+document.addEventListener("pointerdown", () => { if (S.ctx && S.ctx.state !== "running") S.ctx.resume().catch(() => {}); }, true);
 talk.addEventListener("click", () => { if (!S.started) start(); else resumeIfNeeded(); });
 talk.addEventListener("pointerdown", (e) => {
   if (!S.started) return;
@@ -283,6 +327,19 @@ document.addEventListener("visibilitychange", () => {
   else if (S.macUp && !connected()) offer();
 });
 
+// ---------- remote Dictate / Send (shown only when the Mac has Remote Controls on) ----------
+$("dictate").addEventListener("click", () => {
+  if (opt.mode === "toggle" && !S.live) setLive(true);  // dictation listens to AirMic: go live with it
+  sendAction("dictate");
+});
+$("send").addEventListener("click", () => sendAction("send"));
+$("clean").addEventListener("change", (e) => sendCtl({ clean: e.target.checked }));
+$("forget").addEventListener("click", () => {
+  if (!confirm("Forget this Mac? You will need to scan its QR code again.")) return;
+  try { localStorage.removeItem("airmic.pairing"); } catch {}
+  location.replace(location.pathname);
+});
+
 // ---------- controls ----------
 document.querySelectorAll("#modes button").forEach((b) => b.addEventListener("click", () => {
   opt.mode = b.dataset.mode; store.set("mode", opt.mode); setLive(false); render();
@@ -305,7 +362,7 @@ function render() {
     if (connected() && S.stream) { kind = "ok"; text = "Connected to Mac" + (S.stats ? ` · buf ${Math.round(S.stats.bufferMs)} ms` : ""); S.note = null; }
     else if (S.note) ({ kind, text } = S.note);
     else if (!S.ws || S.ws.readyState !== 1) { kind = "wait"; text = "Reaching signaling…"; }
-    else if (!S.macUp) { kind = "wait"; text = "Waiting for the Mac app…"; }
+    else if (!S.macUp) { kind = "wait"; text = SAVED ? "Waiting for your Mac (open AirMic on it)" : "Waiting for the Mac app…"; }
     else { kind = "wait"; text = "Connecting over Wi-Fi…"; }
   } else if (S.note) ({ kind, text } = S.note);
   $("pill").dataset.s = kind; $("status").textContent = text;
@@ -316,6 +373,11 @@ function render() {
     : S.live ? ["LIVE", opt.mode === "ptt" ? "release to mute" : "tap to mute"]
     : ["MUTED", opt.mode === "ptt" ? "hold to talk" : "tap to go live"];
   $("talkLabel").textContent = label; $("talkHint").textContent = hint;
+  const up = connected() && !!S.stats;
+  $("clean").disabled = !up;
+  if (up && document.activeElement !== $("clean")) $("clean").checked = !!S.stats.clean;
+  $("actions").hidden = !(up && S.stats.controls);
+  $("forget").hidden = !pairing;
   const bits = [];
   if (S.applied) bits.push(S.applied);
   if (S.started) bits.push(S.wl ? "screen awake" : "wake lock off");
@@ -337,6 +399,7 @@ function drawMeter() {
 
 if (!ROOM || !SECRET) note("err", "Scan the QR code in the AirMic menu");
 render();
+if (ROOM && SECRET) start(true);  // paired before: connect right away, no scan and no tap if the browser allows it
 </script>
 </body>
 </html>

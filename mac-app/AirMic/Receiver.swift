@@ -11,6 +11,7 @@ final class Receiver: ObservableObject {
         var peer = "waiting", device = ""
         var level = 0.0, bufferMs = 0.0
         var underruns = 0, drops = 0, lost = 0
+        var clean = false, controls = false
         var connected: Bool { peer == "connected" }
     }
 
@@ -23,6 +24,21 @@ final class Receiver: ObservableObject {
     private var buffer = Data()
     private var stopping = false
     private var server = ""
+
+    /// RNNoise state to start the receiver with (the menu's AI Clean setting).
+    var cleanAtLaunch = false
+    /// Called on the main queue after each (re)launch, to push current settings down.
+    var onLaunch: (() -> Void)?
+    /// Remote action from the phone ("dictate" / "send"), already gated by the receiver.
+    var onAction: ((String) -> Void)?
+
+    /// One command line on the receiver's stdin, e.g. ["cmd": "clean", "on": true].
+    func send(_ cmd: [String: Any]) {
+        guard let h = stdinPipe?.fileHandleForWriting, process?.isRunning == true,
+              var line = try? JSONSerialization.data(withJSONObject: cmd) else { return }
+        line.append(0x0A)
+        try? h.write(contentsOf: line)
+    }
 
     static var binary: URL? {
         if let p = ProcessInfo.processInfo.environment["AIRMIC_RECEIVER"] { return URL(fileURLWithPath: p) }
@@ -53,6 +69,7 @@ final class Receiver: ObservableObject {
         p.executableURL = bin
         let pairing = Pairing.current()
         p.arguments = ["-server", server, "-room", pairing.room, "-key", pairing.key, "-exit-on-stdin-eof"]
+            + (cleanAtLaunch ? ["-clean"] : [])
         let out = Pipe(), inp = Pipe()
         p.standardOutput = out
         p.standardInput = inp
@@ -74,6 +91,7 @@ final class Receiver: ObservableObject {
             process = p
             stdinPipe = inp
             error = nil
+            onLaunch?()
         } catch {
             self.error = "cannot start receiver: \(error.localizedDescription)"
         }
@@ -108,28 +126,47 @@ final class Receiver: ObservableObject {
             s.underruns = o["underruns"] as? Int ?? 0
             s.drops = o["drops"] as? Int ?? 0
             s.lost = o["lostPackets"] as? Int ?? 0
+            s.clean = o["clean"] as? Bool ?? false
+            s.controls = o["controls"] as? Bool ?? false
             status = s
+        case "action":
+            if let a = o["a"] as? String { onAction?(a) }
         default:
             break
         }
     }
 }
 
-/// Room id + secret, kept across launches so a phone's saved link (or home-screen icon) keeps working.
+/// Room id + secret, kept across launches so a phone's saved link (or Home Screen icon) keeps working.
+/// Stored in ~/Library/Application Support/AirMic/pairing.json, readable by this user only.
 /// Same formats as the receiver: room = 10 chars of an unambiguous alphabet, key = 16 random bytes, base64url.
 enum Pairing {
-    private static let roomKey = "pairRoom", secretKey = "pairKey"
-    private static let alphabet = Array("abcdefghijkmnpqrstuvwxyz23456789")
+    struct Code: Codable, Equatable { var room: String; var key: String }
 
-    static func current() -> (room: String, key: String) {
-        let d = UserDefaults.standard
-        if let r = d.string(forKey: roomKey), let k = d.string(forKey: secretKey) { return (r, k) }
+    private static let alphabet = Array("abcdefghijkmnpqrstuvwxyz23456789")
+    /// Overridable for the self-test.
+    static var fileURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("AirMic/pairing.json")
+    /// Where AirMic 2.0.0 kept the pairing. Overridable for the self-test, which must never touch the real one.
+    static var legacyDefaults: UserDefaults = .standard
+
+    static func current() -> Code {
+        if let data = try? Data(contentsOf: fileURL), let c = try? JSONDecoder().decode(Code.self, from: data), valid(c) {
+            return c
+        }
+        // Pairing from AirMic 2.0.0 (UserDefaults): carry it over so existing phone links keep working.
+        let d = legacyDefaults
+        if let r = d.string(forKey: "pairRoom"), let k = d.string(forKey: "pairKey"), valid(Code(room: r, key: k)) {
+            let c = Code(room: r, key: k)
+            if save(c) { d.removeObject(forKey: "pairRoom"); d.removeObject(forKey: "pairKey") }
+            return c
+        }
         return reset()
     }
 
-    /// New room and secret: every link handed out before stops working.
+    /// New room and secret: every phone paired before has to scan the new QR code.
     @discardableResult
-    static func reset() -> (room: String, key: String) {
+    static func reset() -> Code {
         var rng = SystemRandomNumberGenerator()
         let room = String((0..<10).map { _ in alphabet[Int(rng.next(upperBound: UInt32(alphabet.count)))] })
         var bytes = [UInt8](repeating: 0, count: 16)
@@ -137,9 +174,31 @@ enum Pairing {
         let key = Data(bytes).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
-        UserDefaults.standard.set(room, forKey: roomKey)
-        UserDefaults.standard.set(key, forKey: secretKey)
-        return (room, key)
+        let c = Code(room: room, key: key)
+        save(c)
+        return c
+    }
+
+    static func valid(_ c: Code) -> Bool {
+        c.room.range(of: "^[a-km-z2-9]{10}$", options: .regularExpression) != nil &&
+        c.key.range(of: "^[A-Za-z0-9_-]{22}$", options: .regularExpression) != nil
+    }
+
+    @discardableResult
+    private static func save(_ c: Code) -> Bool {
+        let fm = FileManager.default, dir = fileURL.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let data = try JSONEncoder().encode(c)
+            let tmp = dir.appendingPathComponent(".pairing.\(getpid()).tmp")
+            guard fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return false }
+            if fm.fileExists(atPath: fileURL.path) { _ = try fm.replaceItemAt(fileURL, withItemAt: tmp) }
+            else { try fm.moveItem(at: tmp, to: fileURL) }
+            return true
+        } catch {
+            NSLog("AirMic: cannot save pairing: \(error.localizedDescription)")
+            return false
+        }
     }
 }
 

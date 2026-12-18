@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Builds packaging/build/AirMic-Installer.pkg: /Applications/AirMic.app + /Library/Audio/Plug-Ins/HAL/AirMic.driver.
+# Builds packaging/build/AirMic-v<version>.pkg: /Applications/AirMic.app + /Library/Audio/Plug-Ins/HAL/AirMic.driver.
+# The version comes from mac-app/Info.plist (CFBundleShortVersionString).
 #
-#   AIRMIC_SERVER=https://airmic.<you>.workers.dev packaging/build-pkg.sh
+#   AIRMIC_SERVER=https://<your-pages-project>.pages.dev packaging/build-pkg.sh
 #
 # Signing (optional; default ad-hoc, unsigned installer):
 #   AIRMIC_SIGN_ID="Developer ID Application: Name (TEAMID)"
 #   AIRMIC_INSTALLER_ID="Developer ID Installer: Name (TEAMID)"
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=2.0.0
+VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" mac-app/Info.plist)
 OUT=packaging/build
 SIGN="${AIRMIC_SIGN_ID:--}"
 
@@ -56,11 +57,12 @@ cat > "$OUT/resources/welcome.html" <<'HTML'
 <p>Use your phone as a wireless microphone for this Mac.</p>
 <p>This installs the AirMic menu bar app and the AirMic audio device. Sound on this Mac
 stops for about a second near the end, while the audio system restarts to load the device.</p>
-<p>After installing, click the microphone icon in the menu bar and scan the QR code with your phone.</p>
+<p>After installing, click the waveform icon in the menu bar and scan the QR code with your phone.
+You only scan once: the phone remembers this Mac.</p>
 </body></html>
 HTML
 
-PKG="$OUT/AirMic-Installer.pkg"
+PKG="$OUT/AirMic-v$VERSION.pkg"
 productbuild --distribution "$OUT/distribution.xml" --resources "$OUT/resources" --package-path "$OUT" "$OUT/unsigned.pkg"
 if [[ -n "${AIRMIC_INSTALLER_ID:-}" ]]; then
   productsign --sign "$AIRMIC_INSTALLER_ID" --timestamp "$OUT/unsigned.pkg" "$PKG" && rm "$OUT/unsigned.pkg"

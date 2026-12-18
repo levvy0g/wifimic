@@ -3,12 +3,12 @@
 package main
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -31,6 +31,8 @@ type StatusData struct {
 	Level     float32 `json:"level"`
 	Lost      uint32  `json:"lostPackets"`
 	Output    bool    `json:"output"` // audio device open
+	Clean     bool    `json:"clean"`    // RNNoise on
+	Controls  bool    `json:"controls"` // remote Dictate/Send allowed
 	JitterStats
 }
 
@@ -76,13 +78,14 @@ func randToken(n int, enc func([]byte) string) string {
 }
 
 func main() {
-	server := flag.String("server", "https://airmic.example.workers.dev", "web + signaling base URL")
+	server := flag.String("server", "https://airmic.example.pages.dev", "web + signaling base URL")
 	device := flag.String("device", "AirMicFeed_UID", `CoreAudio output device UID, or "null" for no device`)
 	latency := flag.Float64("latency", 40, "jitter buffer target (ms)")
 	maxLatency := flag.Float64("max-latency", 120, "trim buffered audio above this (ms)")
 	room := flag.String("room", "", "fixed room id (default: random per launch)")
 	key := flag.String("key", "", "fixed pairing secret (default: random per launch)")
 	exitOnEOF := flag.Bool("exit-on-stdin-eof", false, "exit when stdin closes (set by the menu bar app)")
+	clean := flag.Bool("clean", false, "start with RNNoise cleaning on")
 	flag.Parse()
 
 	if *room == "" {
@@ -128,6 +131,11 @@ func main() {
 	go st.loop(jb)
 
 	peer := &Peer{api: newAPI(), jb: jb, st: st}
+	peer.SetClean(*clean)
+	peer.onAction = func(a string) {
+		logf("remote action: %s", a)
+		st.emit(map[string]string{"ev": "action", "a": a})
+	}
 	wsURL, err := signalURL(*server, *room)
 	if err != nil {
 		logf("bad -server: %v", err)
@@ -162,9 +170,30 @@ func main() {
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	if *exitOnEOF {
-		go func() { io.Copy(io.Discard, os.Stdin); quit <- syscall.SIGTERM }()
-	}
+	// Commands from the menu bar app, one JSON object per line on stdin:
+	//   {"cmd":"clean","on":true}     RNNoise on/off
+	//   {"cmd":"controls","on":true}  allow remote Dictate/Send from the phone
+	go func() {
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			var c struct {
+				Cmd string `json:"cmd"`
+				On  bool   `json:"on"`
+			}
+			if json.Unmarshal(sc.Bytes(), &c) != nil {
+				continue
+			}
+			switch c.Cmd {
+			case "clean":
+				peer.SetClean(c.On)
+			case "controls":
+				peer.SetControls(c.On)
+			}
+		}
+		if *exitOnEOF {
+			quit <- syscall.SIGTERM
+		}
+	}()
 	<-quit
 	peer.Close()
 }

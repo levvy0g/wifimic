@@ -9,7 +9,7 @@ PROJECT=$(sed -n 's/^name *= *"\(.*\)"/\1/p' pages/wrangler.toml | head -1)
 
 "${WR[@]}" deploy
 rm -rf pages/dist && mkdir -p pages/dist
-cp ../web/index.html pages/_worker.js pages/dist/
+cp -R ../web/. pages/dist/ && cp pages/_worker.js pages/dist/
 cd pages
 "${WR[@]}" pages project list 2>/dev/null | grep -qw "$PROJECT" \
   || "${WR[@]}" pages project create "$PROJECT" --production-branch main

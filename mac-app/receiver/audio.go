@@ -1,10 +1,11 @@
 package main
 
 /*
-#cgo CFLAGS: -O2 -I${SRCDIR}/third_party/opus/include
-#cgo LDFLAGS: ${SRCDIR}/third_party/opus/lib/libopus.a -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -lm
+#cgo CFLAGS: -O2 -I${SRCDIR}/third_party/opus/include -I${SRCDIR}/third_party/rnnoise/include
+#cgo LDFLAGS: ${SRCDIR}/third_party/opus/lib/libopus.a ${SRCDIR}/third_party/rnnoise/lib/librnnoise.a -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -lm
 #include <stdlib.h>
 #include "jitter.h"
+#include "denoise.h"
 #include <opus/opus.h>
 */
 import "C"
@@ -117,3 +118,36 @@ func OpusPacketSamples(data []byte) int {
 }
 
 func (o *OpusDecoder) Close() { C.opus_decoder_destroy(o.d) }
+
+// Denoiser is the RNNoise stage (denoise.c): fixed delay, click-free on/off. One per audio stream.
+type Denoiser struct {
+	d   *C.dn_t
+	out [5760]float32
+}
+
+func NewDenoiser() *Denoiser {
+	d := C.dn_new()
+	if d == nil {
+		return nil
+	}
+	return &Denoiser{d: d}
+}
+
+func (n *Denoiser) SetEnabled(on bool) {
+	v := 0
+	if on {
+		v = 1
+	}
+	C.dn_set_enabled(n.d, C.int(v))
+}
+
+// Process returns len(pcm) samples (delayed by C.DN_LATENCY); the slice is reused by the next call.
+func (n *Denoiser) Process(pcm []float32) []float32 {
+	if len(pcm) == 0 || len(pcm) > len(n.out) {
+		return pcm
+	}
+	C.dn_process(n.d, (*C.float)(unsafe.Pointer(&pcm[0])), C.int(len(pcm)), (*C.float)(unsafe.Pointer(&n.out[0])))
+	return n.out[:len(pcm)]
+}
+
+func (n *Denoiser) Close() { C.dn_free(n.d) }

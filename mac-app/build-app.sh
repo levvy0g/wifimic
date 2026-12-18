@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds build/AirMic.app (universal x86_64 + arm64) with the Go receiver bundled in Contents/Resources.
-#   AIRMIC_SERVER=https://airmic.<you>.workers.dev ./build-app.sh
+#   AIRMIC_SERVER=https://<your-pages-project>.pages.dev ./build-app.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 SERVER="${AIRMIC_SERVER:-http://localhost:8787}"
@@ -15,6 +15,8 @@ for ARCH in x86_64 arm64; do
 done
 lipo -create build/swift/AirMic-{x86_64,arm64} -output "$APP/Contents/MacOS/AirMic"
 cp receiver/build/airmic-receiver "$APP/Contents/Resources/"
+cp AppIcon.icns "$APP/Contents/Resources/"
+cp -R receiver/build/licenses "$APP/Contents/Resources/Licenses"
 sed "s|__AIRMIC_SERVER__|$SERVER|" Info.plist > "$APP/Contents/Info.plist"
 
 # Ad-hoc signature (inner binary first). For distribution use a Developer ID: see docs/DEPLOY.md.

@@ -49,18 +49,47 @@ struct MenuView: View {
                 }
             }.font(.callout)
 
-            Toggle("Switch macOS input to AirMic while connected", isOn: $model.autoSwitch)
-                .toggleStyle(.switch).font(.callout)
-            Toggle("Open at login", isOn: $model.openAtLogin)
-                .toggleStyle(.switch).font(.callout)
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: $model.aiClean) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("AI Clean")
+                        Text("Removes fans, hiss and keyboard noise (RNNoise, on this Mac)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.toggleStyle(.switch).font(.callout)
+
+                Toggle(isOn: $model.remoteControls) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Remote controls")
+                        Text("Dictate and Send buttons on the phone press keys on this Mac")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.toggleStyle(.switch).font(.callout)
+                if model.remoteControls {
+                    if !model.accessibilityOK {
+                        HStack(alignment: .top) {
+                            Label("Allow AirMic under Privacy & Security > Accessibility.", systemImage: "lock.fill")
+                                .font(.caption).foregroundStyle(.orange)
+                            Spacer()
+                            Button("Open") { RemoteControl.openAccessibilitySettings() }.font(.caption)
+                        }
+                    }
+                    ShortcutPicker(shortcut: $model.dictateShortcut)
+                }
+
+                Toggle("Switch macOS input to AirMic while connected", isOn: $model.autoSwitch)
+                    .toggleStyle(.switch).font(.callout)
+                Toggle("Open at login", isOn: $model.openAtLogin)
+                    .toggleStyle(.switch).font(.callout)
+            }
 
             Divider()
             DisclosureGroup("Settings", isExpanded: $showSettings) {
                 HStack {
-                    TextField("https://…workers.dev", text: $serverDraft).textFieldStyle(.roundedBorder).font(.caption)
+                    TextField("https://…pages.dev", text: $serverDraft).textFieldStyle(.roundedBorder).font(.caption)
                     Button("Apply") { model.applyServer(serverDraft) }.disabled(serverDraft == model.server)
                 }
-                Button("New pairing code (old phone links stop working)") { model.newPairingCode() }
+                Button("Reset pairing (new QR code; paired phones must scan again)") { model.newPairingCode() }
                     .buttonStyle(.link)
             }.font(.caption)
             HStack {
@@ -103,5 +132,50 @@ struct LevelBar: View {
                     .frame(width: g.size.width * v)
             }
         }
+    }
+}
+
+/// Dictate button target: one of the macOS Dictation shortcuts, or any recorded key combination.
+struct ShortcutPicker: View {
+    @Binding var shortcut: DictateShortcut
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        HStack {
+            Text("Dictate presses").foregroundStyle(.secondary)
+            Spacer()
+            Menu(recording ? "Press a key combination…" : shortcut.title) {
+                ForEach(DictateShortcut.presets, id: \.title) { p in Button(p.title) { stop(); shortcut = p } }
+                Divider()
+                Button("Record a shortcut…") { record() }
+            }.fixedSize()
+        }
+        .font(.caption)
+        .onDisappear { stop() }
+    }
+
+    private func record() {
+        stop()
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            defer { stop() }
+            if e.keyCode == 53 { return nil }   // Esc cancels
+            var f = CGEventFlags()
+            let m = e.modifierFlags
+            if m.contains(.command) { f.insert(.maskCommand) }
+            if m.contains(.option) { f.insert(.maskAlternate) }
+            if m.contains(.control) { f.insert(.maskControl) }
+            if m.contains(.shift) { f.insert(.maskShift) }
+            if m.contains(.function) && !(122...126).contains(Int(e.keyCode)) { f.insert(.maskSecondaryFn) }
+            shortcut = .custom(keyCode: e.keyCode, modifiers: f.rawValue)
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let m = monitor { NSEvent.removeMonitor(m) }
+        monitor = nil
+        recording = false
     }
 }

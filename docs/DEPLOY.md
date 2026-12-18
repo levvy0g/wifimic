@@ -9,7 +9,7 @@ phone browser ──HTTPS──> Cloudflare Pages + Durable Object  (web/ page +
       │                        ^
       │                        │ WSS
       └──── WebRTC Opus ───> airmic-receiver (Go, inside AirMic.app)
-            (LAN, UDP)             │ AUHAL
+            (LAN, UDP)             │ Opus decode -> RNNoise (AI Clean) -> jitter buffer -> AUHAL
                                    v
                      "AirMic Feed" (hidden output) ─loopback─> "AirMic" (input)   [AirMic.driver]
 ```
@@ -17,9 +17,10 @@ phone browser ──HTTPS──> Cloudflare Pages + Durable Object  (web/ page +
 | Path | What it is |
 | --- | --- |
 | `driver/` | CoreAudio HAL plug-in. One bundle, two devices: hidden output "AirMic Feed", visible input "AirMic". 48 kHz, 2 ch, Float32. |
-| `mac-app/receiver/` | Go sidecar: pion/webrtc, libopus (static, built from source), lock-free jitter buffer in C, AUHAL output. |
-| `mac-app/AirMic/` | SwiftUI menu bar app: QR code, status, level meter, input auto-switch, login item. |
-| `web/index.html` | Phone client. Static, single file. |
+| `mac-app/receiver/` | Go sidecar: pion/webrtc, libopus and RNNoise (static, built from source), the denoise stage (`denoise.c`), lock-free jitter buffer in C, AUHAL output. |
+| `mac-app/AirMic/` | Menu bar app (AppKit + SwiftUI): QR code, status, level meter, input auto-switch, AI Clean, remote controls, login item. |
+| `web/` | Phone client (`index.html`, single file) plus the web app manifest and icons. |
+| `assets/icon.png` | Source of every icon: `mac-app/AppIcon.icns` and the `web/*.png` icons are generated from it. |
 | `signaling/` | Cloudflare Worker with the Durable Object (`src/worker.js`), Pages front (`pages/`), `deploy.sh`, and a Go dev server with the same protocol (`devserver/`). |
 | `packaging/` | `build-pkg.sh`, install scripts, `uninstall.sh`. |
 
@@ -30,14 +31,19 @@ phone browser ──HTTPS──> Cloudflare Pages + Durable Object  (web/ page +
 - Go 1.27 from <https://go.dev/dl/> (the official `.pkg` or tarball; Homebrew is not required).
 - Node.js, only for deploying the Worker with `npx wrangler`.
 
-The first build downloads libopus 1.5.2 from downloads.xiph.org, checks its SHA-256 and compiles it for both architectures. That takes a few minutes once; later builds reuse it.
+The first build downloads two libraries, checks their SHA-256 and compiles them for both architectures. That takes several minutes once; later builds reuse them.
+
+- libopus 1.5.2 from downloads.xiph.org, checked against xiph's published SHA-256.
+- RNNoise 0.2 (BSD-3-Clause) from the xiph/rnnoise GitHub release. Xiph publishes no checksum for it, so `build-rnnoise.sh` pins the SHA-256 of the tarball. Its sources match the `v0.2` git tag, and its model weights match the `rnnoise_data-0b50c45` model on media.xiph.org. Version 0.2 includes `os_support.h` without shipping it; `rnnoise-compat/os_support.h` provides the one macro it uses. On arm64 the NEON path is turned off, so both architectures run the same C code the tests check on Intel.
+
+License texts for libopus, RNNoise and every Go module in the receiver are collected into `AirMic.app/Contents/Resources/Licenses`.
 
 ## 1. Deploy the web page and signaling (Cloudflare, free plan)
 
 Two pieces, both on the free plan:
 
 - Worker `airmic` (`signaling/wrangler.toml`): hosts the Room Durable Object, one per pairing room. It has no public address of its own (`workers_dev = false`), because a `*.workers.dev` address contains your Cloudflare account name, and every phone that scans the QR code would see it.
-- Pages project (`signaling/pages/`): serves `web/index.html` and forwards `/room/<id>` to the Durable Object. Its address is `https://<project>.pages.dev`, with no account name in it.
+- Pages project (`signaling/pages/`): serves everything in `web/` and forwards `/room/<id>` to the Durable Object. Its address is `https://<project>.pages.dev`, with no account name in it.
 
 Set the project name in `signaling/pages/wrangler.toml` (`name = "..."`, lowercase letters, digits and dashes), then:
 
@@ -51,6 +57,8 @@ signaling/deploy.sh
 
 It deploys the Worker, creates the Pages project on first run, deploys it, and prints the address. If the name is already taken by someone else, Cloudflare adds a suffix (for example `airmic-app-3xk.pages.dev`); use the address it prints. Open it in a phone browser: you should see the AirMic page asking you to scan the QR code in the AirMic menu.
 
+The Durable Object class is SQLite-backed (`new_sqlite_classes` in `wrangler.toml`), which is what the free plan allows, and uses the WebSocket hibernation API, so an idle paired Mac holds a socket without keeping the object in memory or billing duration.
+
 To use your own domain instead, add it under the Pages project's Custom domains in the Cloudflare dashboard and use that address below.
 
 ## 2. Build the installer
@@ -59,7 +67,7 @@ To use your own domain instead, add it under the Pages project's Custom domains 
 AIRMIC_SERVER=https://<project>.pages.dev packaging/build-pkg.sh
 ```
 
-Output: `packaging/build/AirMic-Installer.pkg`. It installs:
+Output: `packaging/build/AirMic-v<version>.pkg`, with the version taken from `CFBundleShortVersionString` in `mac-app/Info.plist` (keep `driver/Info.plist` in step). It installs:
 
 - `/Applications/AirMic.app`
 - `/Library/Audio/Plug-Ins/HAL/AirMic.driver`
@@ -84,6 +92,8 @@ Everything is signed ad-hoc (`codesign --sign -`) and the installer is unsigned.
 
 The macOS firewall, if turned on, asks once whether `airmic-receiver` may accept incoming connections. Allow it: the phone's audio arrives over that connection. With ad-hoc signing it can ask again after each update.
 
+The same goes for **Remote controls**: macOS ties the Accessibility permission to the app's signature, and an ad-hoc signature changes with every build. After installing a new build, the panel shows that Accessibility is missing again; remove the old AirMic entry in **System Settings > Privacy & Security > Accessibility** and turn it back on. A Developer ID signature keeps the permission across updates.
+
 ### Developer ID (Apple Developer Program, 99 USD/year)
 
 Create a "Developer ID Application" and a "Developer ID Installer" certificate in your Apple Developer account and install both into your login keychain. Then:
@@ -102,11 +112,11 @@ xcrun notarytool store-credentials airmic --apple-id you@example.com --team-id T
 ```
 
 ```bash
-xcrun notarytool submit packaging/build/AirMic-Installer.pkg --keychain-profile airmic --wait
+xcrun notarytool submit packaging/build/AirMic-v2.1.0.pkg --keychain-profile airmic --wait
 ```
 
 ```bash
-xcrun stapler staple packaging/build/AirMic-Installer.pkg
+xcrun stapler staple packaging/build/AirMic-v2.1.0.pkg
 ```
 
 A notarized, stapled installer opens on any Mac without warnings. `notarytool` and `stapler` ship with the Command Line Tools.
@@ -121,7 +131,7 @@ cd signaling/devserver && go run . -addr 127.0.0.1:8787 -web ../../web
 cd mac-app/receiver && ./build.sh && ./build/airmic-receiver -server http://localhost:8787 -device null
 ```
 
-`-device null` replaces the audio device with a real-time null sink, so this works before the driver is installed. The receiver prints the pairing URL as JSON on stdout. Phone browsers only allow the microphone on HTTPS pages, so a phone cannot use a plain `http://` LAN address: test with a desktop browser on the same Mac, or deploy the Worker.
+`-device null` replaces the audio device with a real-time null sink, so this works before the driver is installed. The receiver prints the pairing URL as JSON on stdout, along with `status` and `action` events, and reads commands on stdin, one JSON object per line: `{"cmd":"clean","on":true}` and `{"cmd":"controls","on":true}`. `-clean` starts with AI Clean on. Phone browsers only allow the microphone on HTTPS pages, so a phone cannot use a plain `http://` LAN address: test with a desktop browser on the same Mac, or deploy the Worker.
 
 To run the menu bar app against the dev server: `mac-app/build-app.sh` (defaults to `http://localhost:8787`) and open `mac-app/build/AirMic.app`.
 
@@ -140,17 +150,25 @@ cd mac-app/receiver && mkdir -p build && clang -std=c11 -O2 -Wall -Wextra -o bui
 Jitter buffer: steady state under network jitter, click-free trimming after a burst, starvation and recovery, gain ramp, a producer and consumer on real threads.
 
 ```bash
+cd mac-app/receiver && clang -std=c11 -O2 -Wall -Wextra -Ithird_party/rnnoise/include -o build/test_denoise ctest/test_denoise.c denoise.c third_party/rnnoise/lib/librnnoise.a -lm && ./build/test_denoise
+```
+
+AI Clean: off is a bit-exact pass-through with no delay; on, the cleaned audio lines up with the input at exactly 1440 samples (30 ms); white noise drops by more than 15 dB while a voice-like signal keeps its level; switching on and off every 100 ms never jumps more than the input itself does; output is identical for any chunk size and in place; and it runs far faster than real time.
+
+```bash
 mac-app/build/AirMic.app/Contents/MacOS/AirMic --selftest
 ```
 
-QR round trip, pairing persistence, bundled receiver, and switching the default input to another device and back. That last check changes the system input for under a second and restores it.
+QR round trip, pairing persistence in `~/Library/Application Support/AirMic/pairing.json` (mode 0600), the key events each Dictate shortcut sends, bundled receiver, and switching the default input to another device and back. That last check changes the system input for under a second and restores it.
 
 ## Security model
 
 - The pairing link is `https://<server>/#r=<room>&k=<secret>`. The secret is in the URL fragment, which browsers never send to the server.
 - Offers and answers are encrypted with AES-256-GCM using a key derived from that secret, with the room id as associated data. Cloudflare relays ciphertext it cannot read or forge; the receiver drops anything that fails to decrypt.
 - Audio goes directly between phone and Mac over WebRTC (DTLS-SRTP). It does not pass through Cloudflare.
-- Anyone holding the QR code or link can stream into the Mac's AirMic input. **Settings > New pairing code** revokes every link handed out before.
+- The phone saves the pairing (room and secret) in the page's local storage so it can reconnect without scanning; the Mac keeps it in `pairing.json`, readable only by the user. **Forget this Mac** on the phone deletes the phone's copy.
+- Anyone holding the QR code or link can stream into the Mac's AirMic input. **Settings > Reset pairing** revokes every link handed out before.
+- Remote controls are off by default. When on, the Mac accepts exactly two actions on the `controls` data channel, `dictate` and `send`, at most four per second, and presses only the configured shortcut or Return. Anything else on that channel is ignored.
 - One phone at a time per room: a second phone opening the same link takes over, and the first one shows "Opened on another device".
 
 ## Limits

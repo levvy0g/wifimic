@@ -4,13 +4,14 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleExecutable</key><string>AirMic</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>io.github.levvy0g.airmic</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>AirMic</string>
 	<key>CFBundleDisplayName</key><string>AirMic</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>2.0.0</string>
-	<key>CFBundleVersion</key><string>2.0.0</string>
+	<key>CFBundleShortVersionString</key><string>2.1.0</string>
+	<key>CFBundleVersion</key><string>2.1.0</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHumanReadableCopyright</key><string>MIT License</string>

@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 VER=1.5.2
 SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
 OUT=third_party/opus
-[[ -f $OUT/lib/libopus.a ]] && { echo "libopus $VER already built"; exit 0; }
+[[ -f $OUT/lib/libopus.a && -f $OUT/COPYING ]] && { echo "libopus $VER already built"; exit 0; }
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -26,4 +26,5 @@ done
 mkdir -p "$OUT/lib" "$OUT/include"
 lipo -create "$WORK"/build-{x86_64,arm64}/install/lib/libopus.a -output "$OUT/lib/libopus.a"
 cp -R "$WORK/build-x86_64/install/include/opus" "$OUT/include/"
+cp "$WORK/opus-$VER/COPYING" "$OUT/COPYING"
 echo "libopus $VER -> $OUT/lib/libopus.a ($(lipo -archs "$OUT/lib/libopus.a"))"
