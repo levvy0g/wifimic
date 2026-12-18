@@ -122,11 +122,11 @@ xcrun notarytool store-credentials airmic --apple-id you@example.com --team-id T
 ```
 
 ```bash
-xcrun notarytool submit packaging/build/AirMic-v2.2.3.pkg --keychain-profile airmic --wait
+xcrun notarytool submit packaging/build/AirMic-v2.2.4.pkg --keychain-profile airmic --wait
 ```
 
 ```bash
-xcrun stapler staple packaging/build/AirMic-v2.2.3.pkg
+xcrun stapler staple packaging/build/AirMic-v2.2.4.pkg
 ```
 
 A notarized, stapled installer opens on any Mac without warnings. `notarytool` and `stapler` ship with the Command Line Tools.

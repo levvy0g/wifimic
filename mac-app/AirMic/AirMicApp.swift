@@ -156,6 +156,7 @@ final class AppModel: ObservableObject {
     /// The app mic button Dictate pressed, while that app's own dictation runs. Main thread only.
     private var appMic: AppMicButton.Found?
     private var appMicField: AXUIElement?
+    private var appMicSince = Date.distantPast
     /// All accessibility work on other apps runs here, off the main thread (a slow app cannot stall the menu).
     private let axQueue = DispatchQueue(label: "airmic.appmic", qos: .userInitiated)
     private var trustTimer: Timer?
@@ -244,7 +245,7 @@ final class AppModel: ObservableObject {
         receiver.$status.map(\.connected).removeDuplicates().filter { !$0 }
             .sink { [weak self] _ in
                 if self?.dictation.listening == true { self?.dictation.stop() }
-                self?.appMic = nil   // the app's own dictation keeps running; the phone can no longer stop it
+                self?.appMic = nil; self?.dictating = false   // the app keeps listening; the phone can no longer stop it
             }.store(in: &bag)
         // Ask for the permissions remote controls need now, while someone is at the Mac to click Allow,
         // not later when the phone is across the room.
@@ -296,38 +297,44 @@ final class AppModel: ObservableObject {
     /// from the default input, AirMic. No such button: AirMic Dictate types what it hears. Next press: stop.
     private func toggleDictate() {
         if dictation.listening { dictation.toggle(); return }
+        // On: AirMic pressed an app's mic button and that app is listening. Off: press it again.
+        // The on/off shown on the phone is AirMic's own, set right away: web apps update the button's
+        // state some time after a press, so reading it back right after a press gets it wrong.
+        if let c = appMic {
+            let since = appMicSince
+            setAppMic(nil, name: c.appName)
+            axQueue.async {
+                guard AppMicButton.alive(c) else { return }
+                // Stopped by itself meanwhile (some apps stop after a pause): pressing would start it again.
+                if Date().timeIntervalSince(since) > 2, AppMicButton.isOn(c) == false { return }
+                _ = AppMicButton.press(c)
+            }
+            return
+        }
         guard let front = NSWorkspace.shared.frontmostApplication else { startAirMicDictate(); return }
-        let current = appMic
         receiver.toPhone(["t": "dict", "on": true, "text": "", "via": "…"])   // instant feedback while searching
         axQueue.async { [weak self] in
-            if let c = current, c.pid == front.processIdentifier, AppMicButton.alive(c) {
-                let wasOn = AppMicButton.isOn(c) ?? true
-                _ = AppMicButton.press(c)
-                Thread.sleep(forTimeInterval: 0.3)
-                let on = AppMicButton.isOn(c) ?? !wasOn
-                DispatchQueue.main.async { self?.appMicChanged(c, on: on) }
-                return
-            }
             let field = AppMicButton.focusedElement(pid: front.processIdentifier)
-            guard let f = AppMicButton.find(in: front) else {
-                DispatchQueue.main.async { self?.appMic = nil; self?.startAirMicDictate() }
+            guard let f = AppMicButton.find(in: front), AppMicButton.press(f) else {
+                DispatchQueue.main.async {
+                    self?.receiver.toPhone(["t": "dict", "on": true, "text": ""])   // AirMic Dictate listens instead
+                    self?.startAirMicDictate()
+                }
                 return
             }
-            let ok = AppMicButton.press(f)
-            Thread.sleep(forTimeInterval: 0.3)
-            let on = ok && (AppMicButton.isOn(f) ?? true)
-            NSLog("AirMic Dictate: pressed “%@” in %@ (%@)", f.label, f.appName, on ? "on" : "off")
+            NSLog("AirMic Dictate: pressed “%@” in %@", f.label, f.appName)
             DispatchQueue.main.async {
                 self?.appMicField = field
-                self?.appMicChanged(f, on: on)
+                self?.setAppMic(f, name: f.appName)
             }
         }
     }
 
-    private func appMicChanged(_ f: AppMicButton.Found, on: Bool) {
-        appMic = on ? f : nil
-        dictating = on
-        receiver.toPhone(["t": "dict", "on": on, "text": "", "via": f.appName])
+    private func setAppMic(_ f: AppMicButton.Found?, name: String) {
+        appMic = f
+        appMicSince = Date()
+        dictating = f != nil
+        receiver.toPhone(["t": "dict", "on": f != nil, "text": "", "via": name])
     }
 
     private func startAirMicDictate() {
@@ -341,19 +348,18 @@ final class AppModel: ObservableObject {
             dictation.stop { RemoteControl.key("return") }   // AirMic Dictate types what it heard first
             return
         }
-        let field = appMicField
-        appMic = nil; appMicField = nil; dictating = false
-        axQueue.async { [weak self] in
+        let field = appMicField, since = appMicSince
+        appMicField = nil
+        setAppMic(nil, name: c.appName)
+        axQueue.async {
             let before = AppMicButton.focusedText(pid: c.pid)
-            if AppMicButton.alive(c), AppMicButton.isOn(c) ?? true {
+            let stoppedItself = Date().timeIntervalSince(since) > 2 && AppMicButton.isOn(c) == false
+            if AppMicButton.alive(c), !stoppedItself {
                 _ = AppMicButton.press(c)
                 AppMicButton.waitForText(pid: c.pid, before: before)
             }
             if let field { AppMicButton.focus(field) }
-            DispatchQueue.main.async {
-                self?.receiver.toPhone(["t": "dict", "on": false, "text": "", "via": c.appName])
-                RemoteControl.key("return")
-            }
+            DispatchQueue.main.async { RemoteControl.key("return") }
         }
     }
 

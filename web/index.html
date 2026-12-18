@@ -448,6 +448,8 @@ function onRemote(m) {
   else if (m.t === "dict") {
     const wasOn = S.dict && S.dict.on;
     S.dict = m;
+    clearTimeout(S.dictStuck);   // the Mac always answers a Dictate tap; if it never does, do not stay on Stop
+    if (m.on && m.via === "…") S.dictStuck = setTimeout(() => { if (S.dict && S.dict.via === "…") { S.dict = null; renderRemote(); } }, 8000);
     if (wasOn && !m.on && S.dictLive && opt.mode === "ptt") setLive(false);  // back to muted after dictating
     if (!m.on) { S.dictLive = false; clearTimeout(S.dictHide); S.dictHide = setTimeout(() => { if (S.dict && !S.dict.on) { S.dict = null; render(); } }, m.err ? 6000 : 3500); }
   }
