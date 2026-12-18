@@ -16,7 +16,7 @@ enum DictateShortcut: Equatable, Codable {
 
     var title: String {
         switch self {
-        case .airmic: return "AirMic Dictate (types what you say)"
+        case .airmic: return "The app's own mic button, else AirMic Dictate"
         case .fnTwice: return "Press Fn (Globe) twice"
         case .controlTwice: return "Press Control twice"
         case .rightCommandTwice: return "Press Right Command twice"

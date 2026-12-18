@@ -9,6 +9,19 @@ enum SelfTest {
         var fails = 0
         func check(_ ok: Bool, _ msg: String) { print(ok ? "  ok   \(msg)" : "  FAIL \(msg)"); if !ok { fails += 1 } }
 
+        print("app mic button")
+        for l in ["Dictate", "Dictate (⌘⇧D)", "Start dictation", "Stop dictation", "Use microphone", "Voice input", "Search by voice"] {
+            check(AppMicButton.score(l) > 0, "presses \"\(l)\"")
+        }
+        for l in ["Start voice mode", "Use Voice Mode", "Microphone settings", "Attach file", "Send message", "",
+                  "Show message actions for Claude responded: the dictation button is now found"] {
+            check(AppMicButton.score(l) == 0, "never presses \"\(l)\"")
+        }
+        check(AppMicButton.score("Dictate") > AppMicButton.score("Microphone"), "dictation beats a plain mic label")
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+            check(!AppMicButton.isChromium(finder), "Finder is not Chromium")
+        }
+
         print("qr")
         let url = "https://airmic.example.pages.dev/#r=k3m9x2q7ab&k=AbCdEfGhIjKlMnOpQrStUv"
         let img = QRCode.image(url, size: 196)

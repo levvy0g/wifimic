@@ -78,6 +78,13 @@
   .ctlnote { width: min(92vw, 420px); padding: 10px 12px; border-radius: 12px; border: 1px solid #5a4a00; background: #1d1800;
     color: var(--warn); font-size: 13px; }
   .ctlnote[hidden] { display: none; }
+  .install { width: min(92vw, 420px); padding: 12px; border-radius: 12px; border: 1px solid #2c2c2e; background: #111;
+    font-size: 13px; color: #d1d1d6; display: grid; gap: 8px; }
+  .install[hidden] { display: none; }
+  .install b { color: #fff; }
+  .install div { display: flex; gap: 8px; justify-content: flex-end; }
+  .install button { border: 1px solid #3a3a3c; background: #1c1c1e; color: #fff; border-radius: 10px; padding: 8px 12px; font: inherit; }
+  .install button.primary { background: var(--ok); border-color: var(--ok); color: #000; }
   .transcript:empty::before { content: "Listening…"; color: var(--dim); }
   .tabs { grid-template-columns: repeat(4, 1fr); }
   .tabs button { font-size: 14px; padding: 8px 4px; }
@@ -105,7 +112,11 @@
 <main>
   <button class="talk" id="talk"><b id="talkLabel">START</b><small id="talkHint">tap to enable microphone</small></button>
   <div class="meter"><div id="meter"></div></div>
-  <div class="ctlnote" id="ctlnote" hidden>Remote controls are on, but the Mac has not allowed them yet. On the Mac: System Settings &gt; Privacy &amp; Security &gt; Accessibility, turn on AirMic (remove an old AirMic entry first).</div>
+  <div class="ctlnote" id="ctlnote" hidden>Remote controls need one step on the Mac: System Settings &gt; Privacy &amp; Security &gt; Accessibility. Select AirMic, remove it with the minus button, then add it back and switch it on.</div>
+  <div class="install" id="install" hidden>
+    <span><b>Keep AirMic one tap away.</b> <span id="installHow"></span> Open it from that icon next time: it reconnects to this Mac with no QR code.</span>
+    <div><button id="installLater">Not now</button><button id="installNow" class="primary" hidden>Add to Home Screen</button></div>
+  </div>
   <section class="remote" id="remote" hidden>
     <div class="actions">
       <button id="dictate">Dictate</button>
@@ -450,9 +461,11 @@ function renderRemote() {
   dict.textContent = listening ? "Stop" : "Dictate";
   $("send").innerHTML = listening ? "Type + Send &#x23CE;" : "Send &#x23CE;";
   const tr = $("transcript");
-  tr.hidden = !d || r.dictate !== "airmic";
+  tr.hidden = !d || (r.dictate !== "airmic" && !d.via);
   tr.classList.toggle("err", !!(d && d.err));
-  tr.textContent = !d ? "" : d.err ? d.err : (d.text || (listening ? "" : "Nothing heard"));
+  tr.textContent = !d ? "" : d.err ? d.err
+    : d.via ? (d.via === "…" ? "Finding the mic button…" : listening ? `${d.via} is listening. Talk now.` : `Stopped in ${d.via}`)
+    : (d.text || (listening ? "" : "Nothing heard"));
   const labels = Array.isArray(r.buttons) ? r.buttons : [];
   const custom = $("custom");
   const key = JSON.stringify(labels);
@@ -555,6 +568,12 @@ function render() {
   document.body.classList.toggle("has-remote", !$("remote").hidden);
   if (!$("remote").hidden) renderRemote();
   $("forget").hidden = !pairing;
+  if (up && !STANDALONE && !store.get("installSeen", false)) S.showInstall = true;
+  $("install").hidden = !S.showInstall;
+  $("installNow").hidden = !installEvt;
+  $("installHow").textContent = installEvt ? "Add it to your Home Screen." : IOS
+    ? "Tap the Share button, then Add to Home Screen."
+    : "Open the browser menu, then Add to Home screen (or Install app).";
   const bits = [];
   if (S.applied) bits.push(S.applied);
   if (S.started) bits.push(S.wl ? "screen awake" : "wake lock off");
@@ -573,6 +592,21 @@ function drawMeter() {
   talk.style.setProperty("--lvl", S.live ? v.toFixed(3) : 0);
   requestAnimationFrame(drawMeter);
 }
+
+// ---------- Home Screen icon: reopening the page from it reconnects without the QR code ----------
+const STANDALONE = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+let installEvt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; render(); });
+const hideInstall = () => { store.set("installSeen", true); S.showInstall = false; render(); };
+$("installLater").addEventListener("click", hideInstall);
+$("installNow").addEventListener("click", async () => {
+  if (!installEvt) return;
+  installEvt.prompt();
+  try { await installEvt.userChoice; } catch {}
+  installEvt = null; hideInstall();
+});
+addEventListener("appinstalled", hideInstall);
 
 if (!ROOM || !SECRET) note("err", "Scan the QR code in the AirMic menu");
 render();

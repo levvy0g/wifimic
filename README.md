@@ -6,7 +6,7 @@ Use your iPhone or Android phone as a wireless microphone for your Mac. The phon
 
 ## Install
 
-1. Download **[AirMic-v2.2.1.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.2.1/AirMic-v2.2.1.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
+1. Download **[AirMic-v2.2.2.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.2.2/AirMic-v2.2.2.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
 2. Open it. The installer is not signed with an Apple Developer ID yet, so macOS stops it the first time:
    - macOS 15: close the warning, then **System Settings > Privacy & Security > Open Anyway**.
    - macOS 13 and 14: Control-click the file, choose **Open**, then **Open**.
@@ -28,9 +28,11 @@ Keep the phone screen on while you talk: phones pause the microphone in backgrou
 
 ## Remote control from across the room
 
+Tip: add the AirMic page to your phone's Home Screen (the page offers it after the first connection). Opening it from that icon reconnects to your Mac without scanning the QR code again, even after the phone closed the browser tab.
+
 Turn on **Remote controls** in the Mac panel and the phone becomes a remote for the Mac. macOS asks for Accessibility permission the first time, because AirMic presses keys and moves the pointer for you. The microphone works without it. Until it is allowed, the phone shows a note in place of the remote. From 2.2.1 on, the permission carries over to later updates; when you install 2.2.1 over an older version, turn AirMic off and on again (or remove and re-add it) under **Privacy & Security > Accessibility** once.
 
-- **Dictate** listens to the phone and types what you say into whatever app is in front on the Mac: Claude, ChatGPT, Cursor, a terminal, a browser, a document. No mic button to click and no dictation tool to set up. The words appear live on the phone while you talk. Tap **Stop** to type them, or **Type + Send** to type them and press Return in one go. The first time, macOS asks to allow Speech Recognition. It runs on the Mac when the on-device model for your language is installed (turn on **System Settings > Keyboard > Dictation** to get it), otherwise on Apple's speech service.
+- **Dictate** presses the mic button of the app in front on the Mac: the Dictate button in Claude, the mic in ChatGPT, Gemini, Google Docs and other apps and web pages that have one. That app then records you through AirMic, from across the room. The phone shows which app is listening. Press Dictate again to stop, or **Type + Send** to stop, wait for the words to land, and press Return. In apps without a mic button, AirMic Dictate does the job itself: it listens and types what you say, with the words appearing live on the phone. The first time, macOS asks to allow Speech Recognition. It runs on the Mac when the on-device model for your language is installed (turn on **System Settings > Keyboard > Dictation** to get it), otherwise on Apple's speech service. Chrome, Brave, Edge and apps built on them show their buttons to AirMic only with their accessibility support switched on, the same switch VoiceOver uses, so AirMic switches it on for them.
 - **Send** presses Return.
 - **Apps** lists the apps running on the Mac. Tap one to bring it to the front, so Dictate types into the right window.
 - **Trackpad**: move with one finger, tap to click, tap twice to double-click, scroll with two fingers, tap with two fingers to right-click.

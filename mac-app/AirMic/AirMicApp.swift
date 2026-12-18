@@ -141,6 +141,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var dictating = false
     private let dictation = Dictation()
     private var typedThisSession = false
+    /// The app mic button Dictate pressed, while that app's own dictation runs. Main thread only.
+    private var appMic: AppMicButton.Found?
+    private var appMicField: AXUIElement?
+    /// All accessibility work on other apps runs here, off the main thread (a slow app cannot stall the menu).
+    private let axQueue = DispatchQueue(label: "airmic.appmic", qos: .userInitiated)
     private var trustTimer: Timer?
 
     func requestSpeech() {
@@ -216,8 +221,19 @@ final class AppModel: ObservableObject {
                    NotificationCenter.default.publisher(for: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared))
             .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.pushApps() }.store(in: &bag)
+        // Chromium apps (Chrome, Brave, Claude, Electron) build their web accessibility tree only on request:
+        // turn it on as an app comes to the front, so the first Dictate press finds the mic button at once.
+        NotificationCenter.default.publisher(for: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared)
+            .compactMap { $0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication }
+            .sink { [weak self] app in
+                guard let self, self.remoteControls, self.dictateShortcut == .airmic, RemoteControl.trusted else { return }
+                self.axQueue.async { AppMicButton.prepare(app) }
+            }.store(in: &bag)
         receiver.$status.map(\.connected).removeDuplicates().filter { !$0 }
-            .sink { [weak self] _ in if self?.dictation.listening == true { self?.dictation.stop() } }.store(in: &bag)
+            .sink { [weak self] _ in
+                if self?.dictation.listening == true { self?.dictation.stop() }
+                self?.appMic = nil   // the app's own dictation keeps running; the phone can no longer stop it
+            }.store(in: &bag)
         // Ask for the permissions remote controls need now, while someone is at the Mac to click Allow,
         // not later when the phone is across the room.
         if remoteControls && !RemoteControl.trusted { RemoteControl.requestPermission() }
@@ -237,15 +253,9 @@ final class AppModel: ObservableObject {
         case "apps":
             pushApps()
         case "dictate":
-            if dictateShortcut == .airmic {
-                if !dictation.listening { typedThisSession = false }
-                dictation.toggle()
-            } else {
-                RemoteControl.pressDictate(dictateShortcut)
-            }
+            if dictateShortcut == .airmic { toggleDictate() } else { RemoteControl.pressDictate(dictateShortcut) }
         case "send":
-            // While AirMic Dictate is listening: type what was heard, then press Return.
-            dictation.stop { RemoteControl.key("return") }
+            sendDictation()
         case "key":
             if let k = o["k"] as? String { RemoteControl.key(k) }
         case "click":
@@ -265,6 +275,73 @@ final class AppModel: ObservableObject {
             }
         default:
             break
+        }
+    }
+
+    // MARK: Dictate: the front app's own mic button, else AirMic Dictate
+
+    /// First press: find the mic / dictation button of the app in front and press it; that app then records
+    /// from the default input, AirMic. No such button: AirMic Dictate types what it hears. Next press: stop.
+    private func toggleDictate() {
+        if dictation.listening { dictation.toggle(); return }
+        guard let front = NSWorkspace.shared.frontmostApplication else { startAirMicDictate(); return }
+        let current = appMic
+        receiver.toPhone(["t": "dict", "on": true, "text": "", "via": "…"])   // instant feedback while searching
+        axQueue.async { [weak self] in
+            if let c = current, c.pid == front.processIdentifier, AppMicButton.alive(c) {
+                let wasOn = AppMicButton.isOn(c) ?? true
+                _ = AppMicButton.press(c)
+                Thread.sleep(forTimeInterval: 0.3)
+                let on = AppMicButton.isOn(c) ?? !wasOn
+                DispatchQueue.main.async { self?.appMicChanged(c, on: on) }
+                return
+            }
+            let field = AppMicButton.focusedElement(pid: front.processIdentifier)
+            guard let f = AppMicButton.find(in: front) else {
+                DispatchQueue.main.async { self?.appMic = nil; self?.startAirMicDictate() }
+                return
+            }
+            let ok = AppMicButton.press(f)
+            Thread.sleep(forTimeInterval: 0.3)
+            let on = ok && (AppMicButton.isOn(f) ?? true)
+            NSLog("AirMic Dictate: pressed “%@” in %@ (%@)", f.label, f.appName, on ? "on" : "off")
+            DispatchQueue.main.async {
+                self?.appMicField = field
+                self?.appMicChanged(f, on: on)
+            }
+        }
+    }
+
+    private func appMicChanged(_ f: AppMicButton.Found, on: Bool) {
+        appMic = on ? f : nil
+        dictating = on
+        receiver.toPhone(["t": "dict", "on": on, "text": "", "via": f.appName])
+    }
+
+    private func startAirMicDictate() {
+        typedThisSession = false
+        dictation.toggle()
+    }
+
+    /// Send: stop dictation, wait for the words to land in the text field, then press Return.
+    private func sendDictation() {
+        guard let c = appMic else {
+            dictation.stop { RemoteControl.key("return") }   // AirMic Dictate types what it heard first
+            return
+        }
+        let field = appMicField
+        appMic = nil; appMicField = nil; dictating = false
+        axQueue.async { [weak self] in
+            let before = AppMicButton.focusedText(pid: c.pid)
+            if AppMicButton.alive(c), AppMicButton.isOn(c) ?? true {
+                _ = AppMicButton.press(c)
+                AppMicButton.waitForText(pid: c.pid, before: before)
+            }
+            if let field { AppMicButton.focus(field) }
+            DispatchQueue.main.async {
+                self?.receiver.toPhone(["t": "dict", "on": false, "text": "", "via": c.appName])
+                RemoteControl.key("return")
+            }
         }
     }
 
