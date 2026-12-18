@@ -6,7 +6,7 @@ Use your iPhone or Android phone as a wireless microphone for your Mac. The phon
 
 ## Install
 
-1. Download **[AirMic-v2.2.2.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.2.2/AirMic-v2.2.2.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
+1. Download **[AirMic-v2.2.3.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.2.3/AirMic-v2.2.3.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
 2. Open it. The installer is not signed with an Apple Developer ID yet, so macOS stops it the first time:
    - macOS 15: close the warning, then **System Settings > Privacy & Security > Open Anyway**.
    - macOS 13 and 14: Control-click the file, choose **Open**, then **Open**.

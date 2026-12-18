@@ -16,10 +16,21 @@ enum DictateShortcut: Equatable, Codable {
 
     var title: String {
         switch self {
-        case .airmic: return "The app's own mic button, else AirMic Dictate"
+        case .airmic: return "Press the app's mic button (else AirMic Dictate)"
         case .fnTwice: return "Press Fn (Globe) twice"
         case .controlTwice: return "Press Control twice"
         case .rightCommandTwice: return "Press Right Command twice"
+        case let .custom(code, mods): return Self.describe(code, CGEventFlags(rawValue: mods))
+        }
+    }
+
+    /// Fits the panel row; `title` is for the dropdown list.
+    var shortTitle: String {
+        switch self {
+        case .airmic: return "App's mic button"
+        case .fnTwice: return "Fn twice"
+        case .controlTwice: return "Control twice"
+        case .rightCommandTwice: return "Right ⌘ twice"
         case let .custom(code, mods): return Self.describe(code, CGEventFlags(rawValue: mods))
         }
     }

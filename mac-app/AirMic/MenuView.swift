@@ -146,11 +146,14 @@ struct ShortcutPicker: View {
         HStack {
             Text("Dictate").foregroundStyle(.secondary)
             Spacer()
-            Menu(recorder.recording ? "Press a key combination…" : shortcut.title) {
+            Menu(recorder.recording ? "Press keys…" : shortcut.shortTitle) {
                 ForEach(DictateShortcut.presets, id: \.title) { p in Button(p.title) { recorder.stop(); shortcut = p } }
                 Divider()
                 Button("Record a shortcut…") { recorder.record { code, mods in shortcut = .custom(keyCode: code, modifiers: mods) } }
-            }.fixedSize()
+            }
+            .lineLimit(1)
+            .frame(maxWidth: 170)
+            .fixedSize()
         }
         .font(.caption)
         .onDisappear { recorder.stop() }

@@ -1,6 +1,7 @@
 import AppKit
 import CoreAudio
 import Foundation
+import SwiftUI
 
 /// `AirMic.app/Contents/MacOS/AirMic --selftest`: checks QR round-trip and default-input switching, then exits.
 /// The switching test changes the system input for a moment and always puts the original device back.
@@ -8,6 +9,12 @@ enum SelfTest {
     static func run() -> Int32 {
         var fails = 0
         func check(_ ok: Bool, _ msg: String) { print(ok ? "  ok   \(msg)" : "  FAIL \(msg)"); if !ok { fails += 1 } }
+
+        print("panel layout")
+        for p in DictateShortcut.presets + [.custom(keyCode: 0x02, modifiers: CGEventFlags([.maskCommand, .maskShift, .maskAlternate, .maskControl]).rawValue)] {
+            let w = NSHostingView(rootView: ShortcutPicker(shortcut: .constant(p))).fittingSize.width
+            check(w <= 272, "Dictate row fits the panel with \"\(p.shortTitle)\" (\(Int(w)) pt)")
+        }
 
         print("app mic button")
         for l in ["Dictate", "Dictate (⌘⇧D)", "Start dictation", "Stop dictation", "Use microphone", "Voice input", "Search by voice"] {

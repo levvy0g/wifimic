@@ -9,6 +9,18 @@ enum AirMicMain {
     /// which can open by itself; a SwiftUI App scene would also put an empty window on screen.
     static func main() {
         if CommandLine.arguments.contains("--selftest") { exit(SelfTest.run()) }
+        // One AirMic at a time: a second copy would take the pairing over from the first and unplug the phone.
+        if let id = Bundle.main.bundleIdentifier, !CommandLine.arguments.contains("--permissions"),
+           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != getpid() }) {
+            exit(0)
+        }
+        // `open -n -g AirMic.app --args --permissions <file>`: writes whether macOS grants this build its
+        // permissions, then exits (launched through `open` the check is about AirMic itself, not a terminal).
+        if let i = CommandLine.arguments.firstIndex(of: "--permissions"), i + 1 < CommandLine.arguments.count {
+            let report = "accessibility=\(AXIsProcessTrusted()) speech=\(Dictation.authorization.rawValue)\n"
+            try? report.write(toFile: CommandLine.arguments[i + 1], atomically: true, encoding: .utf8)
+            exit(0)
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()  // NSApp.delegate is weak; this local lives as long as run()
         app.delegate = delegate
