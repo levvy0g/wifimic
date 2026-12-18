@@ -184,6 +184,7 @@ func main() {
 	// Commands from the menu bar app, one JSON object per line on stdin:
 	//   {"cmd":"clean","on":true}     RNNoise on/off
 	//   {"cmd":"controls","on":true}  allow remote controls from the phone
+	//                                 ("on":false,"why":"accessibility": wanted, but not permitted yet)
 	//   {"cmd":"phone","msg":{...}}   forward a message to the phone's controls channel
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
@@ -192,6 +193,7 @@ func main() {
 			var c struct {
 				Cmd string          `json:"cmd"`
 				On  bool            `json:"on"`
+				Why string          `json:"why"`
 				Msg json.RawMessage `json:"msg"`
 			}
 			if json.Unmarshal(sc.Bytes(), &c) != nil {
@@ -201,7 +203,11 @@ func main() {
 			case "clean":
 				peer.SetClean(c.On)
 			case "controls":
-				peer.SetControls(c.On)
+				why := ""
+				if !c.On && c.Why == "accessibility" {
+					why = c.Why
+				}
+				peer.SetControls(c.On, why)
 			case "phone":
 				peer.SendToPhone(c.Msg)
 			}

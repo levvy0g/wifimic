@@ -10,6 +10,9 @@ PROJECT=$(sed -n 's/^name *= *"\(.*\)"/\1/p' pages/wrangler.toml | head -1)
 "${WR[@]}" deploy
 rm -rf pages/dist && mkdir -p pages/dist
 cp -R ../web/. pages/dist/ && cp pages/_worker.js pages/dist/
+# Stamp the page's build id: open phone pages compare it with the live one and reload when it changed.
+BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ../mac-app/Info.plist)-$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- ../web || echo "-dirty")"
+sed -i '' "s/__BUILD__/$BUILD/" pages/dist/index.html
 cd pages
 "${WR[@]}" pages project list 2>/dev/null | grep -qw "$PROJECT" \
   || "${WR[@]}" pages project create "$PROJECT" --production-branch main

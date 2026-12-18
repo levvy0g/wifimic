@@ -8,8 +8,8 @@
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>AirMic</string>
 	<key>CFBundlePackageType</key><string>BNDL</string>
-	<key>CFBundleShortVersionString</key><string>2.2.0</string>
-	<key>CFBundleVersion</key><string>2.2.0</string>
+	<key>CFBundleShortVersionString</key><string>2.2.1</string>
+	<key>CFBundleVersion</key><string>2.2.1</string>
 	<key>CFPlugInFactories</key>
 	<dict>
 		<key>7E3A1C52-4B8D-4F0A-9C1E-2D6B5A8F9E01</key><string>AirMic_Create</string>

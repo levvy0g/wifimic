@@ -75,6 +75,9 @@
   .transcript { min-height: 2.6em; max-height: 7.5em; overflow-y: auto; padding: 10px 12px; border-radius: 12px; background: var(--card);
     border: 1px solid var(--line); font-size: 15px; color: var(--fg); -webkit-user-select: text; user-select: text; }
   .transcript.err { color: var(--warn); }
+  .ctlnote { width: min(92vw, 420px); padding: 10px 12px; border-radius: 12px; border: 1px solid #5a4a00; background: #1d1800;
+    color: var(--warn); font-size: 13px; }
+  .ctlnote[hidden] { display: none; }
   .transcript:empty::before { content: "Listening…"; color: var(--dim); }
   .tabs { grid-template-columns: repeat(4, 1fr); }
   .tabs button { font-size: 14px; padding: 8px 4px; }
@@ -102,6 +105,7 @@
 <main>
   <button class="talk" id="talk"><b id="talkLabel">START</b><small id="talkHint">tap to enable microphone</small></button>
   <div class="meter"><div id="meter"></div></div>
+  <div class="ctlnote" id="ctlnote" hidden>Remote controls are on, but the Mac has not allowed them yet. On the Mac: System Settings &gt; Privacy &amp; Security &gt; Accessibility, turn on AirMic (remove an old AirMic entry first).</div>
   <section class="remote" id="remote" hidden>
     <div class="actions">
       <button id="dictate">Dictate</button>
@@ -161,6 +165,7 @@ const SAVED = !frag.get("r") && !!pairing;   // reconnecting without a fresh sca
 const ROOM = pairing ? pairing.r : "", SECRET = pairing ? pairing.k : "";
 const SIGNAL = (pairing && pairing.s || location.origin).replace(/^http/, "ws").replace(/\/$/, "");
 const PTT_TAIL_MS = 150;
+const BUILD = "__BUILD__";   // stamped by signaling/deploy.sh; an open page reloads itself when the site has a newer one
 
 const opt = { mode: store.get("mode", "toggle"), gain: store.get("gain", 1), ns: store.get("ns", true),
               agc: store.get("agc", true), ec: store.get("ec", false) };
@@ -202,7 +207,11 @@ async function useStream(stream) {
   if (S.stream && S.stream !== stream) S.stream.getTracks().forEach((t) => t.stop());
   S.stream = stream; S.track = stream.getAudioTracks()[0];
   S.track.enabled = S.live;
-  S.track.onended = () => { if (S.stream !== stream) return; S.stream = null; note("err", "Mic stopped. Tap to resume"); };
+  S.track.onended = () => { if (S.stream !== stream) return; S.stream = null; note("err", "Mic stopped. Tap to resume"); reviveMic(); };
+  // Phones mute the mic while the page is in the background, on a call, or with Siri; it can stay muted
+  // after coming back. Ask for it again as soon as the page is in front.
+  S.track.onmute = () => { if (S.track && S.track.muted) setTimeout(reviveMic, 800); render(); };
+  S.track.onunmute = () => render();
   if (S.sender) await S.sender.replaceTrack(S.track);  // no renegotiation needed
   if (S.ctx) { // meter reads a clone, so it keeps moving while the sent track is muted
     if (S.src) S.src.disconnect();
@@ -250,6 +259,7 @@ function connectSignal() {
     const m = JSON.parse(e.data);
     if (m.t === "peer") {
       S.macUp = m.up;
+      if (m.up) checkUpdate();   // the Mac app restarted, maybe after an update
       if (m.up && !connected()) offer();
       render();
     } else if (m.t === "msg") {
@@ -339,9 +349,30 @@ function setLive(on) {
   render();
 }
 
+const micDead = () => !S.stream || !S.track || S.track.readyState !== "live" || S.track.muted;
+function reviveMic() {
+  if (!S.started || !micDead() || S.reviving || document.visibilityState !== "visible") return;
+  S.reviving = true;
+  requestMic().then(useStream)
+    .then(() => { if (S.note && /Mic|microphone/.test(S.note.text)) S.note = null; render(); })
+    .catch(() => note("err", "Tap to turn the microphone back on"))
+    .finally(() => { S.reviving = false; });
+}
+
+let lastUpdateCheck = 0;
+async function checkUpdate() {
+  if (BUILD.startsWith("__") || S.live || Date.now() - lastUpdateCheck < 30000) return;
+  lastUpdateCheck = Date.now();
+  try {
+    const page = await (await fetch(location.pathname, { cache: "no-store" })).text();
+    const m = page.match(/const BUILD = "([^"]+)"/);
+    if (m && m[1] !== BUILD && !m[1].startsWith("__") && !S.live) location.reload();  // pairing is saved: it reconnects
+  } catch {}
+}
+
 function resumeIfNeeded() {
   if (S.ctx && S.ctx.state !== "running") S.ctx.resume().catch(() => {});
-  if (S.started && !S.stream) requestMic().then(useStream).then(render).catch(() => {});
+  reviveMic();
   if (!S.ws || S.ws.readyState > 1) { S.wsRetry = 0; connectSignal(); }
   else if (S.macUp && !connected()) offer();
   acquireWakeLock();
@@ -373,7 +404,10 @@ async function acquireWakeLock() {
   render();
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible" || !S.started) return;
+  if (document.visibilityState !== "visible") return;
+  checkUpdate();
+  if (!S.started) return;
+  reviveMic();
   acquireWakeLock();
   if (S.ctx && S.ctx.state !== "running") S.ctx.resume().catch(() => {});
   if (!S.ws || S.ws.readyState > 1) { S.wsRetry = 0; connectSignal(); }
@@ -498,7 +532,8 @@ function note(kind, text) { S.note = { kind, text }; render(); }
 function render() {
   let kind = "idle", text = "Tap to start";
   if (S.started) {
-    if (connected() && S.stream) { kind = "ok"; text = "Connected to Mac" + (S.stats ? ` · buf ${Math.round(S.stats.bufferMs)} ms` : ""); S.note = null; }
+    if (connected() && S.stream && S.track && S.track.muted) { kind = "err"; text = "The phone paused the mic. Tap to resume"; }
+    else if (connected() && S.stream) { kind = "ok"; text = "Connected to Mac" + (S.stats ? ` · buf ${Math.round(S.stats.bufferMs)} ms` : ""); S.note = null; }
     else if (S.note) ({ kind, text } = S.note);
     else if (!S.ws || S.ws.readyState !== 1) { kind = "wait"; text = "Reaching signaling…"; }
     else if (!S.macUp) { kind = "wait"; text = SAVED ? "Waiting for your Mac (open AirMic on it)" : "Waiting for the Mac app…"; }
@@ -516,6 +551,7 @@ function render() {
   $("clean").disabled = !up;
   if (up && document.activeElement !== $("clean")) $("clean").checked = !!S.stats.clean;
   $("remote").hidden = !(up && S.stats.controls);
+  $("ctlnote").hidden = !(up && !S.stats.controls && S.stats.controlsWhy === "accessibility");
   document.body.classList.toggle("has-remote", !$("remote").hidden);
   if (!$("remote").hidden) renderRemote();
   $("forget").hidden = !pairing;

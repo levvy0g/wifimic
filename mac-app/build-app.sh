@@ -19,9 +19,8 @@ cp AppIcon.icns "$APP/Contents/Resources/"
 cp -R receiver/build/licenses "$APP/Contents/Resources/Licenses"
 sed "s|__AIRMIC_SERVER__|$SERVER|" Info.plist > "$APP/Contents/Info.plist"
 
-# Ad-hoc signature (inner binary first). For distribution use a Developer ID: see docs/DEPLOY.md.
-SIGN="${AIRMIC_SIGN_ID:--}"
-OPTS=(--force --sign "$SIGN"); [[ $SIGN != - ]] && OPTS+=(--options runtime --timestamp)
-codesign "${OPTS[@]}" "$APP/Contents/Resources/airmic-receiver"
-codesign "${OPTS[@]}" "$APP"
+# Sign, inner binary first: Developer ID, the fixed self-signed identity, or ad-hoc (packaging/signing.sh).
+source ../packaging/signing.sh
+airmic_codesign "$APP/Contents/Resources/airmic-receiver"
+airmic_codesign "$APP"
 echo "$APP  ($(lipo -archs "$APP/Contents/MacOS/AirMic"); server $SERVER)"

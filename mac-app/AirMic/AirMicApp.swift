@@ -154,7 +154,9 @@ final class AppModel: ObservableObject {
     private func refreshControls() {
         accessibilityOK = RemoteControl.trusted
         let on = remoteControls && accessibilityOK
-        receiver.send(["cmd": "controls", "on": on])
+        var cmd: [String: Any] = ["cmd": "controls", "on": on]
+        if remoteControls && !accessibilityOK { cmd["why"] = "accessibility" }   // the phone says what to do
+        receiver.send(cmd)
         if on { pushRemoteConfig(); pushApps() } else if dictation.listening { dictation.stop() }
         trustTimer?.invalidate()
         if remoteControls && !accessibilityOK {   // permission is granted in System Settings: notice it

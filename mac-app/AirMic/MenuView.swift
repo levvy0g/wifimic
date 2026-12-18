@@ -68,7 +68,7 @@ struct MenuView: View {
                 if model.remoteControls {
                     if !model.accessibilityOK {
                         HStack(alignment: .top) {
-                            Label("Allow AirMic under Privacy & Security > Accessibility.", systemImage: "lock.fill")
+                            Label("Turn on AirMic under Privacy & Security > Accessibility. If it is already on, remove it with the minus button and add it again.", systemImage: "lock.fill")
                                 .font(.caption).foregroundStyle(.orange)
                             Spacer()
                             Button("Open") { RemoteControl.openAccessibilitySettings() }.font(.caption)

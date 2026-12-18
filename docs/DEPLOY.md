@@ -57,6 +57,8 @@ signaling/deploy.sh
 
 It deploys the Worker, creates the Pages project on first run, deploys it, and prints the address. If the name is already taken by someone else, Cloudflare adds a suffix (for example `airmic-app-3xk.pages.dev`); use the address it prints. Open it in a phone browser: you should see the AirMic page asking you to scan the QR code in the AirMic menu.
 
+The script stamps the page with a build id (app version and commit). A phone page that is already open checks it when it comes back to the front or when the Mac reconnects, and reloads itself when the site has a newer page, so phones pick up an update without the user doing anything. It never reloads while the mic is live.
+
 The Durable Object class is SQLite-backed (`new_sqlite_classes` in `wrangler.toml`), which is what the free plan allows, and uses the WebSocket hibernation API, so an idle paired Mac holds a socket without keeping the object in memory or billing duration.
 
 To use your own domain instead, add it under the Pages project's Custom domains in the Cloudflare dashboard and use that address below.
@@ -83,16 +85,24 @@ pkgutil --payload-files packaging/build/AirMic-driver.pkg
 
 ## 3. Signing
 
-### Ad-hoc (default, free)
+### Self-signed (default, free)
 
-Everything is signed ad-hoc (`codesign --sign -`) and the installer is unsigned. This is fine on the machine that built it. On any other Mac, Gatekeeper blocks a downloaded unsigned installer:
+Run this once on the build Mac:
+
+```bash
+packaging/make-signing-identity.sh
+```
+
+It creates a self-signed code signing certificate in its own keychain under `~/Library/Application Support/AirMic-Build` (nothing goes into the repo or the login keychain). From then on the build scripts sign the app and the receiver with it (`packaging/signing.sh`). Without it they fall back to ad-hoc signing (`codesign --sign -`).
+
+Why it matters: macOS ties the Accessibility and Speech Recognition permissions that **Remote controls** and AirMic Dictate need to the app's code signature. An ad-hoc signature changes with every build, so every update silently loses those permissions. With the fixed certificate the app's designated requirement ("bundle id `io.github.levvy0g.airmic`, signed by this certificate") stays the same, and permissions carry over. Back up that folder: a new certificate means one more permission reset for every user.
+
+A self-signed certificate does not satisfy Gatekeeper, and the installer stays unsigned. On another Mac, a downloaded installer is blocked once:
 
 - macOS 15: open the `.pkg`, dismiss the warning, then **System Settings > Privacy & Security > Open Anyway**.
 - macOS 13 and 14: Control-click the `.pkg` > **Open** > **Open**.
 
-The macOS firewall, if turned on, asks once whether `airmic-receiver` may accept incoming connections. Allow it: the phone's audio arrives over that connection. With ad-hoc signing it can ask again after each update.
-
-The same goes for **Remote controls** (and Speech Recognition for AirMic Dictate): macOS ties these permissions to the app's signature, and an ad-hoc signature changes with every build. After installing a new build, the panel shows that Accessibility is missing again; remove the old AirMic entry in **System Settings > Privacy & Security > Accessibility** and turn it back on. A Developer ID signature keeps the permission across updates.
+The macOS firewall, if turned on, asks once whether `airmic-receiver` may accept incoming connections. Allow it: the phone's audio arrives over that connection.
 
 ### Developer ID (Apple Developer Program, 99 USD/year)
 
@@ -112,11 +122,11 @@ xcrun notarytool store-credentials airmic --apple-id you@example.com --team-id T
 ```
 
 ```bash
-xcrun notarytool submit packaging/build/AirMic-v2.2.0.pkg --keychain-profile airmic --wait
+xcrun notarytool submit packaging/build/AirMic-v2.2.1.pkg --keychain-profile airmic --wait
 ```
 
 ```bash
-xcrun stapler staple packaging/build/AirMic-v2.2.0.pkg
+xcrun stapler staple packaging/build/AirMic-v2.2.1.pkg
 ```
 
 A notarized, stapled installer opens on any Mac without warnings. `notarytool` and `stapler` ship with the Command Line Tools.

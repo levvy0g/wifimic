@@ -4,21 +4,23 @@
 #
 #   AIRMIC_SERVER=https://<your-pages-project>.pages.dev packaging/build-pkg.sh
 #
-# Signing (optional; default ad-hoc, unsigned installer):
+# Signing (packaging/signing.sh): a Developer ID if given, else the fixed self-signed identity from
+# packaging/make-signing-identity.sh if this Mac has one, else ad-hoc. The installer itself is signed only
+# with a Developer ID Installer certificate:
 #   AIRMIC_SIGN_ID="Developer ID Application: Name (TEAMID)"
 #   AIRMIC_INSTALLER_ID="Developer ID Installer: Name (TEAMID)"
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" mac-app/Info.plist)
 OUT=packaging/build
-SIGN="${AIRMIC_SIGN_ID:--}"
+source packaging/signing.sh
 
-make -C driver clean all SIGN="$SIGN"
-AIRMIC_SIGN_ID="$SIGN" mac-app/build-app.sh
+# The driver needs no stable identity (no permissions attach to it): Developer ID or ad-hoc.
+make -C driver clean all SIGN="${AIRMIC_SIGN_ID:--}"
+mac-app/build-app.sh
 cp packaging/uninstall.sh mac-app/build/AirMic.app/Contents/Resources/
 # The bundle changed: re-seal it.
-OPTS=(--force --sign "$SIGN"); [[ $SIGN != - ]] && OPTS+=(--options runtime --timestamp)
-codesign "${OPTS[@]}" mac-app/build/AirMic.app
+airmic_codesign mac-app/build/AirMic.app
 
 rm -rf "$OUT" && mkdir -p "$OUT/root-app/Applications" "$OUT/root-driver/Library/Audio/Plug-Ins/HAL"
 ditto mac-app/build/AirMic.app "$OUT/root-app/Applications/AirMic.app"

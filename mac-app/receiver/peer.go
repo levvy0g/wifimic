@@ -44,6 +44,7 @@ type Peer struct {
 
 	clean    atomic.Bool         // RNNoise on/off (phone toggle or Mac menu)
 	controls atomic.Bool         // remote controls allowed (Mac menu only)
+	ctlWhy   atomic.Value        // why controls are off although wanted ("accessibility"), for the phone
 	onAction func(a Action)      // called for an allowed, validated remote action
 	tap      *Tap                // audio for AirMic Dictate (nil: no tap)
 	ccMu     sync.Mutex          //
@@ -71,9 +72,16 @@ func (p *Peer) SetClean(on bool) {
 }
 
 // SetControls allows or refuses remote actions from the phone. Only the Mac side can turn this on.
-func (p *Peer) SetControls(on bool) {
+// why says what blocks them when the user turned them on ("accessibility"), "" otherwise.
+func (p *Peer) SetControls(on bool, why string) {
 	p.controls.Store(on)
+	p.ctlWhy.Store(why)
 	p.st.Update(func(s *StatusData) { s.Controls = on })
+}
+
+func (p *Peer) why() string {
+	w, _ := p.ctlWhy.Load().(string)
+	return w
 }
 
 func (p *Peer) Close() {
@@ -232,9 +240,10 @@ func (p *Peer) control(dc *webrtc.DataChannel) {
 				b, _ := json.Marshal(struct {
 					T string `json:"t"`
 					JitterStats
-					Clean    bool `json:"clean"`
-					Controls bool `json:"controls"`
-				}{"stats", p.jb.Stats(), p.clean.Load(), p.controls.Load()})
+					Clean       bool   `json:"clean"`
+					Controls    bool   `json:"controls"`
+					ControlsWhy string `json:"controlsWhy,omitempty"`
+				}{"stats", p.jb.Stats(), p.clean.Load(), p.controls.Load(), p.why()})
 				dc.SendText(string(b))
 				time.Sleep(500 * time.Millisecond)
 			}
