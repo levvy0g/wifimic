@@ -29,8 +29,12 @@ final class Receiver: ObservableObject {
     var cleanAtLaunch = false
     /// Called on the main queue after each (re)launch, to push current settings down.
     var onLaunch: (() -> Void)?
-    /// Remote action from the phone ("dictate" / "send"), already gated by the receiver.
-    var onAction: ((String) -> Void)?
+    /// Remote action from the phone ({"a": "key", "k": "escape"} ...), already validated and rate-limited
+    /// by the receiver, and only sent while remote controls are on.
+    var onAction: (([String: Any]) -> Void)?
+
+    /// Sends a message to the phone's controls channel (the receiver drops it unless controls are on).
+    func toPhone(_ msg: [String: Any]) { send(["cmd": "phone", "msg": msg]) }
 
     /// One command line on the receiver's stdin, e.g. ["cmd": "clean", "on": true].
     func send(_ cmd: [String: Any]) {
@@ -68,7 +72,8 @@ final class Receiver: ObservableObject {
         let p = Process()
         p.executableURL = bin
         let pairing = Pairing.current()
-        p.arguments = ["-server", server, "-room", pairing.room, "-key", pairing.key, "-exit-on-stdin-eof"]
+        p.arguments = ["-server", server, "-room", pairing.room, "-key", pairing.key, "-exit-on-stdin-eof",
+                       "-tap", Dictation.socketURL.path]
             + (cleanAtLaunch ? ["-clean"] : [])
         let out = Pipe(), inp = Pipe()
         p.standardOutput = out
@@ -130,7 +135,7 @@ final class Receiver: ObservableObject {
             s.controls = o["controls"] as? Bool ?? false
             status = s
         case "action":
-            if let a = o["a"] as? String { onAction?(a) }
+            if o["a"] is String { onAction?(o) }
         default:
             break
         }

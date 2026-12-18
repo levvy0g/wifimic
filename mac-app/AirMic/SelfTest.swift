@@ -55,6 +55,23 @@ enum SelfTest {
               "custom shortcut: one key down/up with its modifiers")
         let roundTrip = DictateShortcut.custom(keyCode: 49, modifiers: CGEventFlags.maskCommand.rawValue)
         check((try? JSONDecoder().decode(DictateShortcut.self, from: JSONEncoder().encode(roundTrip))) == roundTrip, "shortcut setting round-trips")
+        let text = "Hi 👋🏽 naïve café, this is a longer sentence."
+        let parts = RemoteControl.chunks(text)
+        check(parts.allSatisfy { $0.count <= 16 && !UTF16.isLeadSurrogate($0.last!) }
+              && String(utf16CodeUnits: parts.flatMap { $0 }, count: parts.joined().count) == text,
+              "typed text is split into key events without breaking emoji (\(parts.count) events)")
+        let names = ["return", "newline", "escape", "tab", "up", "down", "left", "right", "delword", "undo", "space", "playpause", "volup"]
+        check(names.allSatisfy { RemoteControl.keys[$0] != nil || RemoteControl.mediaKeys[$0] != nil }, "phone key names map to Mac keys")
+        check(RemoteControl.keys["rm"] == nil && RemoteControl.mediaKeys["power"] == nil, "unknown key names are ignored")
+        let main = CGDisplayBounds(CGMainDisplayID())
+        let far = RemoteControl.clampToDisplays(CGPoint(x: -1e6, y: -1e6))
+        check(main.insetBy(dx: -1, dy: -1).contains(far) || far.x > -1e5, "pointer stays on a display (\(Int(far.x)),\(Int(far.y)))")
+        let apps = RemoteControl.runningApps()
+        check(!apps.isEmpty && !apps.contains { $0.id == Bundle.main.bundleIdentifier }, "app switcher lists \(apps.count) running apps, not AirMic")
+        let pb = [PhoneButton(label: "Record", keyCode: 15, modifiers: CGEventFlags([.maskCommand, .maskShift]).rawValue)]
+        check((try? JSONDecoder().decode([PhoneButton].self, from: JSONEncoder().encode(pb))) == pb, "phone buttons round-trip (\(pb[0].shortcutTitle))")
+        check(Dictation.socketURL.path.utf8.count < 104, "audio tap socket path fits a Unix socket address")
+        print("       AirMic Dictate speech recognition: \(Dictation.authorization == .authorized ? Dictation.engineDescription : "permission not granted yet")")
         print("       Accessibility for remote controls: \(RemoteControl.trusted ? "granted" : "not granted (asked for only when Remote controls is turned on)")")
 
         print("receiver binary")

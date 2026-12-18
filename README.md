@@ -6,7 +6,7 @@ Use your iPhone or Android phone as a wireless microphone for your Mac. The phon
 
 ## Install
 
-1. Download **[AirMic-v2.1.0.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.1.0/AirMic-v2.1.0.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
+1. Download **[AirMic-v2.2.0.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.2.0/AirMic-v2.2.0.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
 2. Open it. The installer is not signed with an Apple Developer ID yet, so macOS stops it the first time:
    - macOS 15: close the warning, then **System Settings > Privacy & Security > Open Anyway**.
    - macOS 13 and 14: Control-click the file, choose **Open**, then **Open**.
@@ -26,15 +26,21 @@ While the phone is connected, AirMic switches the Mac's input to itself and swit
 
 Keep the phone screen on while you talk: phones pause the microphone in background tabs.
 
-## Dictating to coding agents
+## Remote control from across the room
 
-If you talk to Claude Code, Cursor or ChatGPT through macOS dictation or a tool like Superwhisper, the phone can drive it while you walk around:
+Turn on **Remote controls** in the Mac panel and the phone becomes a remote for the Mac. macOS asks for Accessibility permission the first time, because AirMic presses keys and moves the pointer for you. The microphone works without it.
 
-1. In the Mac panel, turn on **Remote controls**. macOS asks for Accessibility permission the first time, because AirMic presses keys for you. The microphone works without it.
-2. Under **Dictate presses**, pick the shortcut your dictation tool listens for: Fn (Globe) twice, which is the macOS default, Control twice, Right Command twice, or record your own.
-3. On the phone, **Dictate** goes live and starts dictation on the Mac. **Send** presses Return.
+- **Dictate** listens to the phone and types what you say into whatever app is in front on the Mac: Claude, ChatGPT, Cursor, a terminal, a browser, a document. No mic button to click and no dictation tool to set up. The words appear live on the phone while you talk. Tap **Stop** to type them, or **Type + Send** to type them and press Return in one go. The first time, macOS asks to allow Speech Recognition. It runs on the Mac when the on-device model for your language is installed (turn on **System Settings > Keyboard > Dictation** to get it), otherwise on Apple's speech service.
+- **Send** presses Return.
+- **Apps** lists the apps running on the Mac. Tap one to bring it to the front, so Dictate types into the right window.
+- **Trackpad**: move with one finger, tap to click, tap twice to double-click, scroll with two fingers, tap with two fingers to right-click.
+- **Keys**: Esc, Tab, Shift-Tab, arrows, Undo, Delete word, Delete line, New line (Shift-Return), Copy, Paste, Select all, Save.
+- **Media**: Play/Pause, Previous, Next, volume and mute, Page up and down.
+- **Your buttons**: under **Phone buttons** in the Mac panel, add up to eight buttons and record a shortcut for each: start recording in OBS, drop a marker in Logic or Premiere, run a Raycast or Keyboard Maestro command. They show up on the phone with your labels.
 
-The Mac only accepts these two keys from the phone, at most four per second, and only while **Remote controls** is on.
+If you would rather use macOS dictation or another voice tool, set **Dictate** in the panel to its shortcut (Fn twice, Control twice, Right Command twice, or one you record) and the phone button presses that instead.
+
+For coding agents: Dictate, then **Type + Send**. Esc interrupts the agent, Shift-Tab switches Claude Code's mode, and the up arrow brings back your last prompt.
 
 ## Calls, streams and recording
 
@@ -56,7 +62,7 @@ The phone page sends Opus audio to the Mac over WebRTC, directly across your net
 
 The page is hosted on Cloudflare, so the phone gets a normal HTTPS page with no certificate warning. Cloudflare only relays the short pairing messages, and those are encrypted with a key that sits in the part of the QR link the browser never sends to a server. The audio itself never leaves your network.
 
-Anyone who has your QR link can send audio to your Mac, and press Dictate and Send if Remote controls is on. **Settings > Reset pairing** in the panel makes every old link stop working; phones then need to scan the new QR code. **Forget this Mac** on the phone removes the saved pairing from the phone.
+Anyone who has your QR link can send audio to your Mac, and while Remote controls is on they can also type, click and switch apps on it, as if they were at the keyboard. Remote controls are off by default; leave them off on a Mac whose link you share with guests. **Settings > Reset pairing** in the panel makes every old link stop working; phones then need to scan the new QR code. **Forget this Mac** on the phone removes the saved pairing from the phone.
 
 ## Uninstall
 

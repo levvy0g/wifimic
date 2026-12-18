@@ -18,7 +18,7 @@ phone browser ──HTTPS──> Cloudflare Pages + Durable Object  (web/ page +
 | --- | --- |
 | `driver/` | CoreAudio HAL plug-in. One bundle, two devices: hidden output "AirMic Feed", visible input "AirMic". 48 kHz, 2 ch, Float32. |
 | `mac-app/receiver/` | Go sidecar: pion/webrtc, libopus and RNNoise (static, built from source), the denoise stage (`denoise.c`), lock-free jitter buffer in C, AUHAL output. |
-| `mac-app/AirMic/` | Menu bar app (AppKit + SwiftUI): QR code, status, level meter, input auto-switch, AI Clean, remote controls, login item. |
+| `mac-app/AirMic/` | Menu bar app (AppKit + SwiftUI): QR code, status, level meter, input auto-switch, AI Clean, remote controls (`RemoteControl.swift`), AirMic Dictate (`Dictation.swift`), login item. |
 | `web/` | Phone client (`index.html`, single file) plus the web app manifest and icons. |
 | `assets/icon.png` | Source of every icon: `mac-app/AppIcon.icns` and the `web/*.png` icons are generated from it. |
 | `signaling/` | Cloudflare Worker with the Durable Object (`src/worker.js`), Pages front (`pages/`), `deploy.sh`, and a Go dev server with the same protocol (`devserver/`). |
@@ -92,7 +92,7 @@ Everything is signed ad-hoc (`codesign --sign -`) and the installer is unsigned.
 
 The macOS firewall, if turned on, asks once whether `airmic-receiver` may accept incoming connections. Allow it: the phone's audio arrives over that connection. With ad-hoc signing it can ask again after each update.
 
-The same goes for **Remote controls**: macOS ties the Accessibility permission to the app's signature, and an ad-hoc signature changes with every build. After installing a new build, the panel shows that Accessibility is missing again; remove the old AirMic entry in **System Settings > Privacy & Security > Accessibility** and turn it back on. A Developer ID signature keeps the permission across updates.
+The same goes for **Remote controls** (and Speech Recognition for AirMic Dictate): macOS ties these permissions to the app's signature, and an ad-hoc signature changes with every build. After installing a new build, the panel shows that Accessibility is missing again; remove the old AirMic entry in **System Settings > Privacy & Security > Accessibility** and turn it back on. A Developer ID signature keeps the permission across updates.
 
 ### Developer ID (Apple Developer Program, 99 USD/year)
 
@@ -112,11 +112,11 @@ xcrun notarytool store-credentials airmic --apple-id you@example.com --team-id T
 ```
 
 ```bash
-xcrun notarytool submit packaging/build/AirMic-v2.1.0.pkg --keychain-profile airmic --wait
+xcrun notarytool submit packaging/build/AirMic-v2.2.0.pkg --keychain-profile airmic --wait
 ```
 
 ```bash
-xcrun stapler staple packaging/build/AirMic-v2.1.0.pkg
+xcrun stapler staple packaging/build/AirMic-v2.2.0.pkg
 ```
 
 A notarized, stapled installer opens on any Mac without warnings. `notarytool` and `stapler` ship with the Command Line Tools.
@@ -131,7 +131,7 @@ cd signaling/devserver && go run . -addr 127.0.0.1:8787 -web ../../web
 cd mac-app/receiver && ./build.sh && ./build/airmic-receiver -server http://localhost:8787 -device null
 ```
 
-`-device null` replaces the audio device with a real-time null sink, so this works before the driver is installed. The receiver prints the pairing URL as JSON on stdout, along with `status` and `action` events, and reads commands on stdin, one JSON object per line: `{"cmd":"clean","on":true}` and `{"cmd":"controls","on":true}`. `-clean` starts with AI Clean on. Phone browsers only allow the microphone on HTTPS pages, so a phone cannot use a plain `http://` LAN address: test with a desktop browser on the same Mac, or deploy the Worker.
+`-device null` replaces the audio device with a real-time null sink, so this works before the driver is installed. The receiver prints the pairing URL as JSON on stdout, along with `status` and `action` events, and reads commands on stdin, one JSON object per line: `{"cmd":"clean","on":true}` and `{"cmd":"controls","on":true}`. `-clean` starts with AI Clean on. `{"cmd":"phone","msg":{...}}` forwards a message to the phone's controls channel. `-tap <path>` opens a Unix socket (mode 0600) that streams the decoded 48 kHz mono audio as raw float32 while a reader is connected; the app reads it for AirMic Dictate. Phone browsers only allow the microphone on HTTPS pages, so a phone cannot use a plain `http://` LAN address: test with a desktop browser on the same Mac, or deploy the Worker.
 
 To run the menu bar app against the dev server: `mac-app/build-app.sh` (defaults to `http://localhost:8787`) and open `mac-app/build/AirMic.app`.
 
@@ -156,10 +156,16 @@ cd mac-app/receiver && clang -std=c11 -O2 -Wall -Wextra -Ithird_party/rnnoise/in
 AI Clean: off is a bit-exact pass-through with no delay; on, the cleaned audio lines up with the input at exactly 1440 samples (30 ms); white noise drops by more than 15 dB while a voice-like signal keeps its level; switching on and off every 100 ms never jumps more than the input itself does; output is identical for any chunk size and in place; and it runs far faster than real time.
 
 ```bash
+cd mac-app/receiver && ./build.sh && go test ./...
+```
+
+Receiver: remote action validation (allowed names, clamping, dropped fields), rate limits, and the audio tap socket. Run it from a path without spaces, as `build.sh` does.
+
+```bash
 mac-app/build/AirMic.app/Contents/MacOS/AirMic --selftest
 ```
 
-QR round trip, pairing persistence in `~/Library/Application Support/AirMic/pairing.json` (mode 0600), the key events each Dictate shortcut sends, bundled receiver, and switching the default input to another device and back. That last check changes the system input for under a second and restores it.
+QR round trip, remote control key maps, text chunking for typing, pointer clamping, the app list, phone buttons, pairing persistence in `~/Library/Application Support/AirMic/pairing.json` (mode 0600), the key events each Dictate shortcut sends, bundled receiver, and switching the default input to another device and back. That last check changes the system input for under a second and restores it.
 
 ## Security model
 
@@ -168,7 +174,8 @@ QR round trip, pairing persistence in `~/Library/Application Support/AirMic/pair
 - Audio goes directly between phone and Mac over WebRTC (DTLS-SRTP). It does not pass through Cloudflare.
 - The phone saves the pairing (room and secret) in the page's local storage so it can reconnect without scanning; the Mac keeps it in `pairing.json`, readable only by the user. **Forget this Mac** on the phone deletes the phone's copy.
 - Anyone holding the QR code or link can stream into the Mac's AirMic input. **Settings > Reset pairing** revokes every link handed out before.
-- Remote controls are off by default. When on, the Mac accepts exactly two actions on the `controls` data channel, `dictate` and `send`, at most four per second, and presses only the configured shortcut or Return. Anything else on that channel is ignored.
+- Remote controls are off by default. While on, whoever holds the link can type, click and switch apps on the Mac. The `controls` data channel carries a fixed set of actions, validated by the receiver before the app sees them: `dictate`, `send`, `key` (a named key from a fixed list), `click`, `move` and `scroll` (deltas clamped), `custom` (index of a button the user defined on the Mac), `app` (bundle id of an app already running; nothing is launched), `apps`, `hello`. Pointer actions are limited to 200 per second and everything else to 12 per second. The phone cannot send text to type: Dictate text comes from speech recognition on the Mac, of audio the phone streams.
+- AirMic Dictate uses Apple's Speech framework. With the on-device model installed (Keyboard > Dictation) audio stays on the Mac; otherwise Apple's speech service processes it, as macOS dictation does. Long dictation is split into 50-second segments because server recognition stops after about a minute.
 - One phone at a time per room: a second phone opening the same link takes over, and the first one shows "Opened on another device".
 
 ## Limits

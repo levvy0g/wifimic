@@ -127,13 +127,35 @@ final class AppModel: ObservableObject {
         }
     }
     @Published private(set) var accessibilityOK = RemoteControl.trusted
-    @Published var dictateShortcut = DictateShortcut.load() { didSet { dictateShortcut.save() } }
+    @Published var dictateShortcut = DictateShortcut.load() {
+        didSet {
+            dictateShortcut.save()
+            if dictateShortcut != .airmic && dictation.listening { dictation.stop() }
+            if dictateShortcut == .airmic && Dictation.authorization == .notDetermined { requestSpeech() }
+            pushRemoteConfig()
+        }
+    }
+    /// Extra buttons on the phone, each pressing a shortcut on the Mac (OBS record, a DAW marker, ...).
+    @Published var phoneButtons = PhoneButton.load() { didSet { PhoneButton.save(phoneButtons); pushRemoteConfig() } }
+    @Published private(set) var speechStatus = Dictation.authorization
+    @Published private(set) var dictating = false
+    private let dictation = Dictation()
+    private var typedThisSession = false
     private var trustTimer: Timer?
+
+    func requestSpeech() {
+        Dictation.requestPermission { [weak self] _ in
+            self?.speechStatus = Dictation.authorization
+            self?.pushRemoteConfig()
+        }
+    }
 
     /// The phone only gets its buttons when they will actually work: toggle on and permission granted.
     private func refreshControls() {
         accessibilityOK = RemoteControl.trusted
-        receiver.send(["cmd": "controls", "on": remoteControls && accessibilityOK])
+        let on = remoteControls && accessibilityOK
+        receiver.send(["cmd": "controls", "on": on])
+        if on { pushRemoteConfig(); pushApps() } else if dictation.listening { dictation.stop() }
         trustTimer?.invalidate()
         if remoteControls && !accessibilityOK {   // permission is granted in System Settings: notice it
             trustTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
@@ -173,12 +195,94 @@ final class AppModel: ObservableObject {
             }.store(in: &bag)
         receiver.cleanAtLaunch = aiClean
         receiver.onLaunch = { [weak self] in self?.refreshControls() }
-        receiver.onAction = { [weak self] a in
-            guard let self, self.remoteControls else { return }
-            RemoteControl.perform(a, dictate: self.dictateShortcut)
+        receiver.onAction = { [weak self] o in self?.remote(o) }
+        dictation.onUpdate = { [weak self] listening, text, error in
+            guard let self else { return }
+            self.dictating = listening
+            var m: [String: Any] = ["t": "dict", "on": listening, "text": text]
+            if let error { m["err"] = error }
+            self.receiver.toPhone(m)
         }
+        dictation.onText = { [weak self] text in
+            guard let self else { return }
+            RemoteControl.type((self.typedThisSession ? " " : "") + text)
+            self.typedThisSession = true
+        }
+        // The phone's app switcher marks the app in front: keep it current.
+        NotificationCenter.default.publisher(for: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared)
+            .merge(with: NotificationCenter.default.publisher(for: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared),
+                   NotificationCenter.default.publisher(for: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared))
+            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.pushApps() }.store(in: &bag)
+        receiver.$status.map(\.connected).removeDuplicates().filter { !$0 }
+            .sink { [weak self] _ in if self?.dictation.listening == true { self?.dictation.stop() } }.store(in: &bag)
+        // Ask for the permissions remote controls need now, while someone is at the Mac to click Allow,
+        // not later when the phone is across the room.
+        if remoteControls && !RemoteControl.trusted { RemoteControl.requestPermission() }
+        if remoteControls && dictateShortcut == .airmic && Dictation.authorization == .notDetermined { requestSpeech() }
         receiver.start(server: server)
         enableLoginItemOnce()
+    }
+
+    // MARK: remote controls from the phone
+
+    private func remote(_ o: [String: Any]) {
+        guard remoteControls, RemoteControl.trusted, let a = o["a"] as? String else { return }
+        let num = { (k: String) in (o[k] as? NSNumber)?.doubleValue ?? 0 }
+        switch a {
+        case "hello":
+            pushRemoteConfig(); pushApps()
+        case "apps":
+            pushApps()
+        case "dictate":
+            if dictateShortcut == .airmic {
+                if !dictation.listening { typedThisSession = false }
+                dictation.toggle()
+            } else {
+                RemoteControl.pressDictate(dictateShortcut)
+            }
+        case "send":
+            // While AirMic Dictate is listening: type what was heard, then press Return.
+            dictation.stop { RemoteControl.key("return") }
+        case "key":
+            if let k = o["k"] as? String { RemoteControl.key(k) }
+        case "click":
+            RemoteControl.click(right: (o["k"] as? String) == "right", count: Int(num("n")))
+        case "move":
+            RemoteControl.move(num("x"), num("y"))
+        case "scroll":
+            RemoteControl.scroll(num("x"), num("y"))
+        case "custom":
+            let i = Int(num("i"))
+            if phoneButtons.indices.contains(i), let k = phoneButtons[i].keyCode {
+                RemoteControl.shortcut(k, CGEventFlags(rawValue: phoneButtons[i].modifiers))
+            }
+        case "app":
+            if let id = o["id"] as? String, RemoteControl.runningApps().contains(where: { $0.id == id }) {
+                RemoteControl.activate(id)
+            }
+        default:
+            break
+        }
+    }
+
+    /// What the phone's remote panel shows: how Dictate works and the custom button labels.
+    private func pushRemoteConfig() {
+        guard remoteControls else { return }
+        speechStatus = Dictation.authorization
+        let speech: String
+        switch speechStatus {
+        case .authorized: speech = "ok"
+        case .notDetermined: speech = "ask"
+        default: speech = "denied"
+        }
+        receiver.toPhone(["t": "remote", "dictate": dictateShortcut == .airmic ? "airmic" : "shortcut", "speech": speech,
+                          "buttons": phoneButtons.filter { $0.keyCode != nil }.map { $0.label.isEmpty ? $0.shortcutTitle : $0.label }])
+    }
+
+    private func pushApps() {
+        guard remoteControls, receiver.status.connected else { return }
+        receiver.toPhone(["t": "apps", "apps": RemoteControl.runningApps().map { ["id": $0.id, "n": $0.name, "on": $0.active] as [String: Any] }])
     }
 
     func applyServer(_ url: String) {
@@ -205,6 +309,7 @@ final class AppModel: ObservableObject {
     }
 
     func shutdown() {
+        dictation.stop()
         receiver.stop()
         switcher.restore()
     }

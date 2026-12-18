@@ -61,7 +61,7 @@ struct MenuView: View {
                 Toggle(isOn: $model.remoteControls) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Remote controls")
-                        Text("Dictate and Send buttons on the phone press keys on this Mac")
+                        Text("Dictate, Send, keys, trackpad, app switcher and your own buttons on the phone")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }.toggleStyle(.switch).font(.callout)
@@ -75,6 +75,8 @@ struct MenuView: View {
                         }
                     }
                     ShortcutPicker(shortcut: $model.dictateShortcut)
+                    if model.dictateShortcut == .airmic { SpeechStatus(model: model) }
+                    PhoneButtonsEditor(buttons: $model.phoneButtons)
                 }
 
                 Toggle("Switch macOS input to AirMic while connected", isOn: $model.autoSwitch)
@@ -135,31 +137,101 @@ struct LevelBar: View {
     }
 }
 
-/// Dictate button target: one of the macOS Dictation shortcuts, or any recorded key combination.
+/// Dictate button target: AirMic's own transcription, a macOS Dictation shortcut, or any recorded key combination.
 struct ShortcutPicker: View {
     @Binding var shortcut: DictateShortcut
-    @State private var recording = false
-    @State private var monitor: Any?
+    @StateObject private var recorder = KeyRecorder()
 
     var body: some View {
         HStack {
-            Text("Dictate presses").foregroundStyle(.secondary)
+            Text("Dictate").foregroundStyle(.secondary)
             Spacer()
-            Menu(recording ? "Press a key combination…" : shortcut.title) {
-                ForEach(DictateShortcut.presets, id: \.title) { p in Button(p.title) { stop(); shortcut = p } }
+            Menu(recorder.recording ? "Press a key combination…" : shortcut.title) {
+                ForEach(DictateShortcut.presets, id: \.title) { p in Button(p.title) { recorder.stop(); shortcut = p } }
                 Divider()
-                Button("Record a shortcut…") { record() }
+                Button("Record a shortcut…") { recorder.record { code, mods in shortcut = .custom(keyCode: code, modifiers: mods) } }
             }.fixedSize()
         }
         .font(.caption)
-        .onDisappear { stop() }
+        .onDisappear { recorder.stop() }
     }
+}
 
-    private func record() {
+/// Where AirMic Dictate's speech recognition runs, and the permission it needs.
+struct SpeechStatus: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        Group {
+            switch model.speechStatus {
+            case .authorized:
+                Text("Speech recognition: \(Dictation.engineDescription)").foregroundStyle(.secondary)
+            case .notDetermined:
+                HStack {
+                    Text("Needs speech recognition permission").foregroundStyle(.orange)
+                    Spacer()
+                    Button("Allow") { model.requestSpeech() }
+                }
+            default:
+                HStack {
+                    Text("Allow AirMic under Privacy & Security > Speech Recognition").foregroundStyle(.orange)
+                    Spacer()
+                    Button("Open") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")!)
+                    }
+                }
+            }
+        }.font(.caption)
+    }
+}
+
+/// Buttons shown on the phone's remote, each pressing a recorded shortcut here.
+struct PhoneButtonsEditor: View {
+    @Binding var buttons: [PhoneButton]
+    @State private var open = false
+    @StateObject private var recorder = KeyRecorder()
+    @State private var recordingID: UUID?
+
+    var body: some View {
+        DisclosureGroup("Phone buttons (\(buttons.count))", isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Each button on the phone presses its shortcut on this Mac: an OBS hotkey, a DAW marker, a Raycast command.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ForEach($buttons) { $b in
+                    HStack(spacing: 6) {
+                        TextField("Label", text: $b.label).textFieldStyle(.roundedBorder).frame(width: 96)
+                        Button(recordingID == b.id ? "Press keys…" : b.shortcutTitle) {
+                            recordingID = b.id
+                            recorder.record { code, mods in
+                                b.keyCode = code
+                                b.modifiers = mods
+                                recordingID = nil
+                            }
+                        }
+                        Spacer()
+                        Button { buttons.removeAll { $0.id == b.id } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                if buttons.count < PhoneButton.limit {
+                    Button("Add a button") { buttons.append(PhoneButton()) }.buttonStyle(.link)
+                }
+            }.padding(.top, 4)
+        }
+        .font(.caption)
+        .onDisappear { recorder.stop(); recordingID = nil }
+    }
+}
+
+/// Records the next key combination typed while the panel is open (Esc cancels).
+final class KeyRecorder: ObservableObject {
+    @Published private(set) var recording = false
+    private var monitor: Any?
+
+    func record(_ done: @escaping (UInt16, UInt64) -> Void) {
         stop()
         recording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            defer { stop() }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            defer { self?.stop() }
             if e.keyCode == 53 { return nil }   // Esc cancels
             var f = CGEventFlags()
             let m = e.modifierFlags
@@ -168,12 +240,12 @@ struct ShortcutPicker: View {
             if m.contains(.control) { f.insert(.maskControl) }
             if m.contains(.shift) { f.insert(.maskShift) }
             if m.contains(.function) && !(122...126).contains(Int(e.keyCode)) { f.insert(.maskSecondaryFn) }
-            shortcut = .custom(keyCode: e.keyCode, modifiers: f.rawValue)
+            done(e.keyCode, f.rawValue)
             return nil
         }
     }
 
-    private func stop() {
+    func stop() {
         if let m = monitor { NSEvent.removeMonitor(m) }
         monitor = nil
         recording = false

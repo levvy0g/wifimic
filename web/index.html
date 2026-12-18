@@ -66,6 +66,31 @@
     font-weight: 600; padding: 14px 10px; border-radius: 14px; touch-action: manipulation; }
   .actions button:active { background: #2c2c2e; transform: scale(.98); }
   .actions .send { background: #1f3b2a; border-color: #2b5a3c; }
+  .remote { display: grid; gap: 10px; width: min(92vw, 420px); }
+  body.has-remote main { justify-content: flex-start; gap: 14px; padding-top: 14px; }
+  body.has-remote .talk { width: min(40vw, 170px); }
+  body.has-remote .talk b { font-size: 22px; }
+  .remote[hidden], .remote [hidden] { display: none; }
+  .actions button.on { background: #5c1022; border-color: var(--live); }
+  .transcript { min-height: 2.6em; max-height: 7.5em; overflow-y: auto; padding: 10px 12px; border-radius: 12px; background: var(--card);
+    border: 1px solid var(--line); font-size: 15px; color: var(--fg); -webkit-user-select: text; user-select: text; }
+  .transcript.err { color: var(--warn); }
+  .transcript:empty::before { content: "Listening…"; color: var(--dim); }
+  .tabs { grid-template-columns: repeat(4, 1fr); }
+  .tabs button { font-size: 14px; padding: 8px 4px; }
+  .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .keys button, .apps button, .padbtns button { border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit;
+    font-size: 14px; padding: 12px 4px; border-radius: 12px; touch-action: manipulation; }
+  .keys button:active, .apps button:active, .padbtns button:active { background: #2c2c2e; }
+  .keys .wide { grid-column: span 2; }
+  .keys h4 { grid-column: 1 / -1; margin: 6px 0 0; font-size: 12px; font-weight: 500; color: var(--dim); }
+  .pad { height: 220px; border-radius: 16px; background: radial-gradient(circle at 50% 40%, #17171a, #0b0b0d 70%);
+    border: 1px solid #2c2c2e; touch-action: none; display: flex; align-items: flex-end; justify-content: center;
+    padding: 10px; font-size: 12px; color: #48484a; text-align: center; }
+  .padbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .apps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-height: 300px; overflow-y: auto; }
+  .apps button { text-align: left; padding: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .apps button.on { border-color: var(--ok); color: var(--ok); }
   .row small { display: block; font-size: 12px; color: var(--dim); }
   .row input:disabled { opacity: .45; }
   .forget { background: none; border: 0; color: #636366; font: inherit; font-size: 12px; text-decoration: underline; padding: 4px; }
@@ -77,10 +102,35 @@
 <main>
   <button class="talk" id="talk"><b id="talkLabel">START</b><small id="talkHint">tap to enable microphone</small></button>
   <div class="meter"><div id="meter"></div></div>
-  <div class="actions" id="actions" hidden>
-    <button id="dictate">Dictate</button>
-    <button id="send" class="send">Send &#x23CE;</button>
-  </div>
+  <section class="remote" id="remote" hidden>
+    <div class="actions">
+      <button id="dictate">Dictate</button>
+      <button id="send" class="send">Send &#x23CE;</button>
+    </div>
+    <div class="transcript" id="transcript" hidden></div>
+    <div class="seg tabs" id="tabs"><button data-tab="keys">Keys</button><button data-tab="pad">Trackpad</button><button data-tab="apps">Apps</button><button data-tab="media">Media</button></div>
+    <div data-pane="keys">
+      <div class="keys">
+        <button data-key="escape">Esc</button><button data-key="tab">Tab</button><button data-key="shifttab">&#x21E7;Tab</button><button data-key="undo">Undo</button>
+        <button data-key="left">&#x2190;</button><button data-key="up">&#x2191;</button><button data-key="right">&#x2192;</button><button data-key="delword">Del word</button>
+        <button data-key="space">Space</button><button data-key="down">&#x2193;</button><button data-key="newline">New line</button><button data-key="delline">Del line</button>
+        <button data-key="copy">Copy</button><button data-key="paste">Paste</button><button data-key="selectall">Select all</button><button data-key="save">Save</button>
+      </div>
+      <div class="keys" id="custom"></div>
+    </div>
+    <div data-pane="pad">
+      <div class="pad" id="pad">Move with one finger. Tap to click, tap twice to double-click. Two fingers scroll; tap with two for a right click.</div>
+      <div class="padbtns"><button data-click="left">Click</button><button data-click="right">Right click</button></div>
+    </div>
+    <div data-pane="apps"><div class="apps" id="apps"></div></div>
+    <div data-pane="media">
+      <div class="keys">
+        <button data-key="previous">Previous</button><button data-key="playpause" class="wide">Play / Pause</button><button data-key="next">Next</button>
+        <button data-key="voldown">Vol &#x2212;</button><button data-key="mute" class="wide">Mute</button><button data-key="volup">Vol +</button>
+        <button data-key="pageup" class="wide">Page up</button><button data-key="pagedown" class="wide">Page down</button>
+      </div>
+    </div>
+  </section>
 </main>
 <section class="controls">
   <div class="seg" id="modes"><button data-mode="toggle">Toggle</button><button data-mode="ptt">Push-to-talk</button></div>
@@ -116,7 +166,8 @@ const opt = { mode: store.get("mode", "toggle"), gain: store.get("gain", 1), ns:
               agc: store.get("agc", true), ec: store.get("ec", false) };
 const S = { stream: null, track: null, ctx: null, analyser: null, ws: null, pc: null, dc: null, cc: null, sender: null,
             key: null, live: false, started: false, macUp: false, wsRetry: 0, pcRetry: 0, releaseTimer: 0,
-            restartTimer: 0, level: 0, wl: null, stats: null, applied: "", basicMic: false, note: null };
+            restartTimer: 0, level: 0, wl: null, stats: null, applied: "", basicMic: false, note: null,
+            remote: null, apps: [], dict: null, dictLive: false, tab: store.get("tab", "keys") };
 
 // ---------- end-to-end encryption of signaling (AES-256-GCM, AAD = room) ----------
 const b64u = { enc: (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
@@ -230,7 +281,9 @@ async function offer() {
   const track = S.track && S.track.readyState === "live" ? S.track : "audio";
   S.sender = pc.addTransceiver(track, { direction: "sendonly", streams: S.stream ? [S.stream] : [] }).sender;
   S.dc = pc.createDataChannel("ctl");
-  S.cc = pc.createDataChannel("controls");  // remote Dictate / Send
+  S.cc = pc.createDataChannel("controls");  // remote controls; the Mac answers with its config, apps, dictation
+  S.cc.onopen = () => sendAction("hello");
+  S.cc.onmessage = (e) => { try { onRemote(JSON.parse(e.data)); } catch {} };
   S.dc.onopen = () => sendCtl({ live: S.live, gain: opt.gain, device: deviceName() });
   S.dc.onmessage = (e) => { try { const m = JSON.parse(e.data); if (m.t === "stats") { S.stats = m; render(); } } catch {} };
   pc.onconnectionstatechange = () => {
@@ -263,10 +316,10 @@ async function tuneSender() {
 }
 
 function sendCtl(obj) { if (S.dc && S.dc.readyState === "open") S.dc.send(JSON.stringify(obj)); }
-function sendAction(a) {
+function sendAction(a, extra, buzz = true) {
   if (!S.cc || S.cc.readyState !== "open") return;
-  S.cc.send(JSON.stringify({ a }));
-  if (navigator.vibrate) navigator.vibrate(12);
+  S.cc.send(JSON.stringify(Object.assign({ a }, extra)));
+  if (buzz && navigator.vibrate) navigator.vibrate(12);
 }
 function deviceName() {
   const ua = navigator.userAgent;
@@ -327,12 +380,98 @@ document.addEventListener("visibilitychange", () => {
   else if (S.macUp && !connected()) offer();
 });
 
-// ---------- remote Dictate / Send (shown only when the Mac has Remote Controls on) ----------
+// ---------- remote controls (shown only when the Mac has Remote controls on) ----------
 $("dictate").addEventListener("click", () => {
-  if (opt.mode === "toggle" && !S.live) setLive(true);  // dictation listens to AirMic: go live with it
+  const starting = !(S.dict && S.dict.on);
+  if (starting && !S.live) { setLive(true); S.dictLive = true; }  // dictation listens to this mic: go live with it
   sendAction("dictate");
 });
 $("send").addEventListener("click", () => sendAction("send"));
+document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => sendAction("key", { k: b.dataset.key })));
+document.querySelectorAll("[data-click]").forEach((b) => b.addEventListener("click", () => sendAction("click", { k: b.dataset.click })));
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
+  S.tab = b.dataset.tab; store.set("tab", S.tab);
+  if (S.tab === "apps") sendAction("apps", null, false);
+  render();
+}));
+$("custom").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) sendAction("custom", { i: +b.dataset.i }); });
+$("apps").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) sendAction("app", { id: b.dataset.id }); });
+
+function onRemote(m) {
+  if (m.t === "remote") S.remote = m;
+  else if (m.t === "apps") S.apps = Array.isArray(m.apps) ? m.apps : [];
+  else if (m.t === "dict") {
+    const wasOn = S.dict && S.dict.on;
+    S.dict = m;
+    if (wasOn && !m.on && S.dictLive && opt.mode === "ptt") setLive(false);  // back to muted after dictating
+    if (!m.on) { S.dictLive = false; clearTimeout(S.dictHide); S.dictHide = setTimeout(() => { if (S.dict && !S.dict.on) { S.dict = null; render(); } }, m.err ? 6000 : 3500); }
+  }
+  renderRemote();
+}
+
+function renderRemote() {
+  const r = S.remote || {}, d = S.dict, listening = !!(d && d.on);
+  const dict = $("dictate");
+  dict.classList.toggle("on", listening);
+  dict.textContent = listening ? "Stop" : "Dictate";
+  $("send").innerHTML = listening ? "Type + Send &#x23CE;" : "Send &#x23CE;";
+  const tr = $("transcript");
+  tr.hidden = !d || r.dictate !== "airmic";
+  tr.classList.toggle("err", !!(d && d.err));
+  tr.textContent = !d ? "" : d.err ? d.err : (d.text || (listening ? "" : "Nothing heard"));
+  const labels = Array.isArray(r.buttons) ? r.buttons : [];
+  const custom = $("custom");
+  const key = JSON.stringify(labels);
+  if (custom.dataset.k !== key) {
+    custom.dataset.k = key;
+    custom.innerHTML = labels.length ? "<h4>Your buttons</h4>" : "";
+    labels.forEach((l, i) => { const b = document.createElement("button"); b.dataset.i = i; b.textContent = String(l).slice(0, 24); custom.append(b); });
+  }
+  const apps = $("apps"), akey = JSON.stringify(S.apps);
+  if (apps.dataset.k !== akey) {
+    apps.dataset.k = akey;
+    apps.textContent = "";
+    for (const a of S.apps) { const b = document.createElement("button"); b.dataset.id = a.id; b.textContent = a.n; b.classList.toggle("on", !!a.on); apps.append(b); }
+  }
+  document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tab === S.tab));
+  document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== S.tab; });
+}
+
+// Trackpad: one finger moves the pointer (faster swipes go further), a tap clicks, two fingers scroll,
+// a two-finger tap right-clicks. Moves are summed and sent once per frame.
+(function trackpad() {
+  const pad = $("pad"), pts = new Map();
+  let acc = { x: 0, y: 0, sx: 0, sy: 0 }, raf = 0, downAt = 0, travel = 0, maxPts = 0;
+  const flush = () => {
+    raf = 0;
+    if (Math.abs(acc.x) >= 0.5 || Math.abs(acc.y) >= 0.5) sendAction("move", { x: Math.round(acc.x * 2) / 2, y: Math.round(acc.y * 2) / 2 }, false);
+    if (Math.abs(acc.sx) >= 1 || Math.abs(acc.sy) >= 1) sendAction("scroll", { x: Math.round(acc.sx), y: Math.round(acc.sy) }, false);
+    acc = { x: 0, y: 0, sx: 0, sy: 0 };
+  };
+  pad.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    try { pad.setPointerCapture(e.pointerId); } catch {}   // keeps the gesture if the finger leaves the pad
+    if (pts.size === 0) { downAt = performance.now(); travel = 0; maxPts = 0; }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); maxPts = Math.max(maxPts, pts.size);
+  });
+  pad.addEventListener("pointermove", (e) => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    travel += Math.hypot(dx, dy);
+    if (pts.size === 1) {
+      const speed = Math.hypot(dx, dy), gain = 1.6 + Math.min(speed, 40) / 10;
+      acc.x += dx * gain; acc.y += dy * gain;
+    } else if (pts.size === 2) {
+      acc.sx += dx * 1.5 / 2; acc.sy += dy * 1.5 / 2;   // each finger reports half of the gesture
+    }
+    if (!raf) raf = requestAnimationFrame(flush);
+  });
+  const up = (e) => {
+    if (!pts.delete(e.pointerId) || pts.size) return;
+    if (performance.now() - downAt < 280 && travel < 10) sendAction("click", { k: maxPts >= 2 ? "right" : "left" });
+  };
+  for (const ev of ["pointerup", "pointercancel"]) pad.addEventListener(ev, up);
+})();
 $("clean").addEventListener("change", (e) => sendCtl({ clean: e.target.checked }));
 $("forget").addEventListener("click", () => {
   if (!confirm("Forget this Mac? You will need to scan its QR code again.")) return;
@@ -376,7 +515,9 @@ function render() {
   const up = connected() && !!S.stats;
   $("clean").disabled = !up;
   if (up && document.activeElement !== $("clean")) $("clean").checked = !!S.stats.clean;
-  $("actions").hidden = !(up && S.stats.controls);
+  $("remote").hidden = !(up && S.stats.controls);
+  document.body.classList.toggle("has-remote", !$("remote").hidden);
+  if (!$("remote").hidden) renderRemote();
   $("forget").hidden = !pairing;
   const bits = [];
   if (S.applied) bits.push(S.applied);

@@ -30,9 +30,9 @@ type StatusData struct {
 	Gain      float32 `json:"gain"`
 	Level     float32 `json:"level"`
 	Lost      uint32  `json:"lostPackets"`
-	Output    bool    `json:"output"` // audio device open
+	Output    bool    `json:"output"`   // audio device open
 	Clean     bool    `json:"clean"`    // RNNoise on
-	Controls  bool    `json:"controls"` // remote Dictate/Send allowed
+	Controls  bool    `json:"controls"` // remote controls allowed
 	JitterStats
 }
 
@@ -86,6 +86,7 @@ func main() {
 	key := flag.String("key", "", "fixed pairing secret (default: random per launch)")
 	exitOnEOF := flag.Bool("exit-on-stdin-eof", false, "exit when stdin closes (set by the menu bar app)")
 	clean := flag.Bool("clean", false, "start with RNNoise cleaning on")
+	tapPath := flag.String("tap", "", "Unix socket path for the audio tap (AirMic Dictate)")
 	flag.Parse()
 
 	if *room == "" {
@@ -132,9 +133,19 @@ func main() {
 
 	peer := &Peer{api: newAPI(), jb: jb, st: st}
 	peer.SetClean(*clean)
-	peer.onAction = func(a string) {
-		logf("remote action: %s", a)
-		st.emit(map[string]string{"ev": "action", "a": a})
+	if *tapPath != "" {
+		if peer.tap, err = StartTap(*tapPath); err != nil {
+			logf("audio tap: %v", err)
+		}
+	}
+	peer.onAction = func(a Action) {
+		if a.A != "move" && a.A != "scroll" {
+			logf("remote action: %s", a.A)
+		}
+		st.emit(struct {
+			Ev string `json:"ev"`
+			Action
+		}{"action", a})
 	}
 	wsURL, err := signalURL(*server, *room)
 	if err != nil {
@@ -172,13 +183,16 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	// Commands from the menu bar app, one JSON object per line on stdin:
 	//   {"cmd":"clean","on":true}     RNNoise on/off
-	//   {"cmd":"controls","on":true}  allow remote Dictate/Send from the phone
+	//   {"cmd":"controls","on":true}  allow remote controls from the phone
+	//   {"cmd":"phone","msg":{...}}   forward a message to the phone's controls channel
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
+		sc.Buffer(make([]byte, 64<<10), 128<<10)
 		for sc.Scan() {
 			var c struct {
-				Cmd string `json:"cmd"`
-				On  bool   `json:"on"`
+				Cmd string          `json:"cmd"`
+				On  bool            `json:"on"`
+				Msg json.RawMessage `json:"msg"`
 			}
 			if json.Unmarshal(sc.Bytes(), &c) != nil {
 				continue
@@ -188,6 +202,8 @@ func main() {
 				peer.SetClean(c.On)
 			case "controls":
 				peer.SetControls(c.On)
+			case "phone":
+				peer.SendToPhone(c.Msg)
 			}
 		}
 		if *exitOnEOF {
