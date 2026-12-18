@@ -2,7 +2,12 @@
 // forwards their messages. Payloads are AES-GCM ciphertext (key only in the QR code's URL fragment), so this
 // worker never sees SDP, candidates or audio. Everything else is served from ../web as static assets.
 export class Room {
-  constructor(state) { this.state = state; }
+  constructor(state) {
+    this.state = state;
+    // Keepalive answered by Cloudflare itself, without waking this object: the phone pings to find out
+    // whether a socket that looks open is still connected (iOS freezes pages, Wi-Fi changes).
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
+  }
 
   async fetch(req) {
     const role = new URL(req.url).searchParams.get("role");

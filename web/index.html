@@ -257,6 +257,7 @@ async function start(auto = false) {
     note("err", err.name === "NotAllowedError" ? "Mic permission denied" : "Mic error: " + err.message);
     return;
   }
+  if (S.note && S.note.text === "Starting…") S.note = null;  // from here the status line shows the link state
   connectSignal();
   render(); requestAnimationFrame(drawMeter);
 }
@@ -267,7 +268,9 @@ function connectSignal() {
   const ws = new WebSocket(`${SIGNAL}/room/${encodeURIComponent(ROOM)}?role=phone`);
   S.ws = ws;
   ws.onmessage = async (e) => {
+    S.heardAt = Date.now();
     const m = JSON.parse(e.data);
+    if (m.t === "pong") { S.pongOK = true; return; }
     if (m.t === "peer") {
       S.macUp = m.up;
       if (m.up) checkUpdate();   // the Mac app restarted, maybe after an update
@@ -280,19 +283,52 @@ function connectSignal() {
       }
     }
   };
-  ws.onopen = () => { S.wsRetry = 0; render(); };
+  ws.onopen = () => { S.wsRetry = 0; S.pongOK = false; pingSignal(); render(); };
   ws.onclose = (e) => {
     if (S.ws !== ws) return;
     S.macUp = false; render();
-    if (e.code === 4000) { note("err", "Opened on another device. Tap to take over"); return; }
+    if (e.code === 4000) { S.replaced = true; note("err", "Opened on another device. Tap to take over"); return; }
     setTimeout(connectSignal, Math.min(5000, 300 * 2 ** S.wsRetry++));
   };
 }
 
 const connected = () => S.pc && S.pc.connectionState === "connected";
 
+// A socket can look open and be dead: iOS froze the page, the Wi-Fi changed, the relay dropped it. The relay
+// answers {"t":"ping"} itself; no answer within 4 s means the link is gone, so open a new one (the Mac
+// then sees the phone come back and both sides redo the handshake).
+function pingSignal() {
+  const ws = S.ws;
+  if (!ws || ws.readyState !== 1) {  // closed: reconnect, unless another copy of this page took over
+    if (S.started && !S.replaced && (!ws || ws.readyState > 1)) { S.wsRetry = 0; connectSignal(); }
+    return;
+  }
+  const sent = Date.now();
+  try { ws.send('{"t":"ping"}'); } catch {}
+  if (!S.pongOK) return;  // relay without the keepalive: nothing to judge by
+  clearTimeout(S.pingTimer);
+  S.pingTimer = setTimeout(() => {
+    if (S.ws !== ws || S.heardAt >= sent) return;
+    S.ws = null; S.macUp = false;
+    try { ws.close(); } catch {}
+    S.wsRetry = 0; connectSignal(); render();
+  }, 4000);
+}
+
+// The Mac is in the room but there is no audio link and no offer is in flight: offer again. Covers an offer
+// or answer that got lost, and a Mac that restarted while this page was asleep.
+function checkLink() {
+  if (!S.started) return;
+  pingSignal();
+  if (S.macUp && !connected() && S.ws && S.ws.readyState === 1 && Date.now() - (S.offerAt || 0) > 12000) offer();
+}
+setInterval(checkLink, 15000);
+addEventListener("pageshow", () => checkLink());
+addEventListener("online", () => checkLink());
+
 // ---------- WebRTC: phone offers, Mac answers; LAN host candidates only ----------
 async function offer() {
+  S.offerAt = Date.now();
   clearTimeout(S.restartTimer);
   if (S.pc) S.pc.close();
   const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
@@ -384,8 +420,8 @@ async function checkUpdate() {
 function resumeIfNeeded() {
   if (S.ctx && S.ctx.state !== "running") S.ctx.resume().catch(() => {});
   reviveMic();
-  if (!S.ws || S.ws.readyState > 1) { S.wsRetry = 0; connectSignal(); }
-  else if (S.macUp && !connected()) offer();
+  if (!S.ws || S.ws.readyState > 1) { S.replaced = false; S.wsRetry = 0; connectSignal(); }
+  else { pingSignal(); if (S.macUp && !connected()) offer(); }
   acquireWakeLock();
 }
 
@@ -421,8 +457,8 @@ document.addEventListener("visibilitychange", () => {
   reviveMic();
   acquireWakeLock();
   if (S.ctx && S.ctx.state !== "running") S.ctx.resume().catch(() => {});
-  if (!S.ws || S.ws.readyState > 1) { S.wsRetry = 0; connectSignal(); }
-  else if (S.macUp && !connected()) offer();
+  if (!S.ws || S.ws.readyState > 1) { S.replaced = false; S.wsRetry = 0; connectSignal(); }
+  else { pingSignal(); if (S.macUp && !connected()) offer(); }
 });
 
 // ---------- remote controls (shown only when the Mac has Remote controls on) ----------

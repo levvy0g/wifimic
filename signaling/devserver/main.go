@@ -83,6 +83,10 @@ func handleRoom(w http.ResponseWriter, r *http.Request, id string) {
 		if err := ws.ReadJSON(&e); err != nil {
 			break
 		}
+		if e.T == "ping" { // same keepalive answer as the Cloudflare relay
+			c.send(envelope{T: "pong"})
+			continue
+		}
 		if e.T != "msg" {
 			continue
 		}
