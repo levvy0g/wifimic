@@ -9,7 +9,7 @@ phone browser ──HTTPS──> Cloudflare Pages + Durable Object  (web/ page +
       │                        ^
       │                        │ WSS
       └──── WebRTC Opus ───> airmic-receiver (Go, inside AirMic.app)
-            (LAN, UDP)             │ Opus decode -> RNNoise (AI Clean) -> jitter buffer -> AUHAL
+            (P2P, UDP)             │ Opus decode -> RNNoise (AI Clean) -> jitter buffer -> AUHAL
                                    v
                      "AirMic Feed" (hidden output) ─loopback─> "AirMic" (input)   [AirMic.driver]
 ```
@@ -122,11 +122,11 @@ xcrun notarytool store-credentials airmic --apple-id you@example.com --team-id T
 ```
 
 ```bash
-xcrun notarytool submit packaging/build/AirMic-v2.2.4.pkg --keychain-profile airmic --wait
+xcrun notarytool submit packaging/build/AirMic-v2.3.0.pkg --keychain-profile airmic --wait
 ```
 
 ```bash
-xcrun stapler staple packaging/build/AirMic-v2.2.4.pkg
+xcrun stapler staple packaging/build/AirMic-v2.3.0.pkg
 ```
 
 A notarized, stapled installer opens on any Mac without warnings. `notarytool` and `stapler` ship with the Command Line Tools.
@@ -190,7 +190,7 @@ QR round trip, remote control key maps, text chunking for typing, pointer clampi
 
 ## Limits
 
-- **Same network only.** No TURN server is configured, so phone and Mac must reach each other directly on the LAN. Guest, hotel and some office Wi-Fi isolate clients from each other; AirMic will connect to signaling but audio will not flow there.
+- **No TURN relay.** Phone and Mac always connect directly. On one LAN they use local addresses; across networks they use STUN (Cloudflare and Google, set in `web/index.html` and `mac-app/receiver/peer.go`). Symmetric NAT, strict corporate firewalls and Wi-Fi networks that isolate their clients can block that. Adding a TURN server to both lists would cover those cases, at the cost of relaying the audio.
 - **Internet is needed for pairing.** The phone page and signaling are hosted. A fallback to a local server does not work: an HTTPS page cannot open an unencrypted `ws://` connection to a LAN address, and a local HTTPS server brings back the certificate warning v1 had.
 - **Latency is an estimate, not a measurement.** Phone capture and Opus encoding (20 to 40 ms depending on the phone), network (a few ms on a quiet LAN), jitter buffer (40 ms target; audio above 120 ms is trimmed, and a lasting excess above the target is trimmed too), CoreAudio output and input buffers (about 10 ms). Expect roughly 60 to 90 ms end to end; v1 was in the same range.
 - **The phone screen must stay on.** The page holds a wake lock, but iOS and Android suspend the microphone in background tabs.

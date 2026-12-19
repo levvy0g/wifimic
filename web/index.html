@@ -326,12 +326,15 @@ setInterval(checkLink, 15000);
 addEventListener("pageshow", () => checkLink());
 addEventListener("online", () => checkLink());
 
-// ---------- WebRTC: phone offers, Mac answers; LAN host candidates only ----------
+// ---------- WebRTC: phone offers, Mac answers ----------
+// On the same Wi-Fi the two connect by local address, which ICE ranks first. STUN adds each side's public
+// address so they can also meet across networks. There is no TURN relay: audio is always phone to Mac.
+const ICE_SERVERS = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
 async function offer() {
   S.offerAt = Date.now();
   clearTimeout(S.restartTimer);
   if (S.pc) S.pc.close();
-  const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, bundlePolicy: "max-bundle" });
   S.pc = pc;
   // Without a live mic track (it ended, or was never granted) still negotiate an audio slot:
   // useStream() drops the track in later with replaceTrack, no renegotiation.
@@ -353,9 +356,10 @@ async function offer() {
     }
   };
   await pc.setLocalDescription(await pc.createOffer());
-  await new Promise((done) => {  // non-trickle: LAN host candidates are ready within milliseconds
+  await new Promise((done) => {  // non-trickle: send one offer with every address; 1.5 s cap if STUN is blocked
     if (pc.iceGatheringState === "complete") return done();
     pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && done());
+    pc.addEventListener("icecandidate", (e) => { if (e.candidate && e.candidate.type === "srflx") setTimeout(done, 250); });
     setTimeout(done, 1500);
   });
   if (S.pc !== pc || !S.ws || S.ws.readyState !== 1) return;
@@ -588,7 +592,7 @@ function render() {
     else if (S.note) ({ kind, text } = S.note);
     else if (!S.ws || S.ws.readyState !== 1) { kind = "wait"; text = "Reaching signaling…"; }
     else if (!S.macUp) { kind = "wait"; text = SAVED ? "Waiting for your Mac (open AirMic on it)" : "Waiting for the Mac app…"; }
-    else { kind = "wait"; text = "Connecting over Wi-Fi…"; }
+    else { kind = "wait"; text = "Connecting…"; }
   } else if (S.note) ({ kind, text } = S.note);
   $("pill").dataset.s = kind; $("status").textContent = text;
   document.querySelectorAll("#modes button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === opt.mode));

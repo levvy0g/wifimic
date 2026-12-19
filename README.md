@@ -2,11 +2,11 @@
 
 # wifimic
 
-Use your iPhone or Android phone as a wireless microphone for your Mac. The phone streams over your Wi-Fi to a Mac input device called **AirMic**, which works in any app that lets you pick a microphone: Zoom, Discord, OBS, QuickTime, GarageBand, macOS dictation. No app on the phone, no cables, no account.
+Use your iPhone or Android phone as a wireless microphone for your Mac. The phone streams straight to a Mac input device called **AirMic**, which works in any app that lets you pick a microphone: Zoom, Discord, OBS, QuickTime, GarageBand, macOS dictation. No app on the phone, no cables, no account.
 
 ## Install
 
-1. Download **[AirMic-v2.2.4.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.2.4/AirMic-v2.2.4.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
+1. Download **[AirMic-v2.3.0.pkg](https://github.com/levvy0g/wifimic/releases/download/v2.3.0/AirMic-v2.3.0.pkg)** from the [latest release](https://github.com/levvy0g/wifimic/releases/latest).
 2. Open it. The installer is not signed with an Apple Developer ID yet, so macOS stops it the first time:
    - macOS 15: close the warning, then **System Settings > Privacy & Security > Open Anyway**.
    - macOS 13 and 14: Control-click the file, choose **Open**, then **Open**.
@@ -54,17 +54,17 @@ For a guest on a podcast or a second voice in a stream, send them the QR link: t
 
 - Mac with macOS 13 or later, Intel or Apple silicon
 - iPhone (Safari) or Android (Chrome, Firefox, Samsung Internet)
-- Phone and Mac on the same Wi-Fi network, and an internet connection for pairing
+- An internet connection on both, for pairing
 
-Guest, hotel and some office networks block devices from talking to each other. AirMic pairs there but no audio arrives.
+On the same Wi-Fi, phone and Mac connect directly over the local network. Across different Wi-Fi networks, and on most 4G and 5G connections, they find each other with STUN and still connect directly. Strict corporate firewalls and carriers that use symmetric NAT can block that direct connection; AirMic then pairs but no audio arrives.
 
 ## How it works
 
-The phone page sends Opus audio to the Mac over WebRTC, directly across your network. A small helper inside the Mac app decodes it, optionally cleans it with RNNoise, smooths out Wi-Fi timing with a 40 ms jitter buffer, and writes it into the AirMic audio driver, which presents it to macOS as a microphone. End-to-end delay is roughly 60 to 90 ms.
+The phone page sends Opus audio to the Mac over WebRTC, directly from device to device. A small helper inside the Mac app decodes it, optionally cleans it with RNNoise, smooths out network timing with a 40 ms jitter buffer, and writes it into the AirMic audio driver, which presents it to macOS as a microphone. End-to-end delay is roughly 60 to 90 ms on the same Wi-Fi, and more across networks.
 
-The page is hosted on Cloudflare, so the phone gets a normal HTTPS page with no certificate warning. Cloudflare only relays the short pairing messages, and those are encrypted with a key that sits in the part of the QR link the browser never sends to a server. The audio itself never leaves your network.
+The page is hosted on Cloudflare, so the phone gets a normal HTTPS page with no certificate warning. Cloudflare only relays the short pairing messages, and those are encrypted with a key that sits in the part of the QR link the browser never sends to a server. Audio never passes through a relay: on the same Wi-Fi it stays on your network, and across networks it goes encrypted over the internet from phone to Mac. To find a route, both devices ask public STUN servers run by Cloudflare and Google for their own public address, so those servers see your IP address but no audio.
 
-Anyone who has your QR link can send audio to your Mac, and while Remote controls is on they can also type, click and switch apps on it, as if they were at the keyboard. Remote controls are off by default; leave them off on a Mac whose link you share with guests. **Settings > Reset pairing** in the panel makes every old link stop working; phones then need to scan the new QR code. **Forget this Mac** on the phone removes the saved pairing from the phone.
+Anyone who has your QR link can send audio to your Mac from any network, and while Remote controls is on they can also type, click and switch apps on it, as if they were at the keyboard. Remote controls are off by default; leave them off on a Mac whose link you share with guests. **Settings > Reset pairing** in the panel makes every old link stop working; phones then need to scan the new QR code. **Forget this Mac** on the phone removes the saved pairing from the phone.
 
 ## Uninstall
 

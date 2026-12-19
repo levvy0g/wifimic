@@ -34,6 +34,15 @@ func newAPI() *webrtc.API {
 	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se))
 }
 
+// On the same Wi-Fi the phone connects by local (host) address, which ICE ranks first. STUN adds this Mac's
+// public address so the two can also meet across networks. No TURN relay: audio is always phone to Mac.
+var iceServers = []webrtc.ICEServer{{URLs: []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}}}
+
+const (
+	gatherMax   = 1500 * time.Millisecond // answer anyway when STUN is blocked or slow
+	gatherGrace = 100 * time.Millisecond  // after the first public address, for the remaining ones
+)
+
 // Peer owns the current phone connection; a new offer replaces it (reconnects, page reloads).
 type Peer struct {
 	api *webrtc.API
@@ -96,7 +105,7 @@ func (p *Peer) Close() {
 
 func (p *Peer) HandleOffer(sdp string) (string, error) {
 	p.Close()
-	pc, err := p.api.NewPeerConnection(webrtc.Configuration{}) // LAN only: host candidates, no STUN/TURN
+	pc, err := p.api.NewPeerConnection(webrtc.Configuration{ICEServers: iceServers})
 	if err != nil {
 		return "", err
 	}
@@ -131,13 +140,27 @@ func (p *Peer) HandleOffer(sdp string) (string, error) {
 		return "", err
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
+	public := make(chan struct{}, 1)
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil && c.Typ == webrtc.ICECandidateTypeSrflx {
+			select {
+			case public <- struct{}{}:
+			default:
+			}
+		}
+	})
 	if err := pc.SetLocalDescription(answer); err != nil {
 		pc.Close()
 		return "", err
 	}
-	select { // host candidates gather in milliseconds; don't hang on odd interfaces
+	select {
 	case <-gathered:
-	case <-time.After(2 * time.Second):
+	case <-public:
+		select {
+		case <-gathered:
+		case <-time.After(gatherGrace):
+		}
+	case <-time.After(gatherMax):
 	}
 	p.mu.Lock()
 	p.pc = pc
